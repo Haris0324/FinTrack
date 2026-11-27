@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { keccak256, type Hex } from "viem";
-import { authOptions } from "@/app/api/auth/[...nextauth]/route";
+import { authOptions } from "@/lib/auth-options";
 import { isCurrentAdmin } from "@/lib/admin-auth";
 import { isValidBitcoinMainnetAddress } from "@/lib/bitcoin-address";
 import connectToDatabase from "@/lib/mongoose";

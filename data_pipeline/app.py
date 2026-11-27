@@ -8,8 +8,9 @@ app = Flask(__name__)
 # Initialize the scheduler
 scheduler = BackgroundScheduler()
 
-# Add the scraper job to run every 1 minute
-scheduler.add_job(func=process_and_store, trigger="interval", minutes=1)
+# Run one pipeline cycle every five minutes.  Render runs this service with a
+# single Gunicorn worker, so the in-process scheduler has one owner.
+scheduler.add_job(func=process_and_store, trigger="interval", minutes=5)
 
 # Start the scheduler
 scheduler.start()

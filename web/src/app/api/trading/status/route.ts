@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
-import { authOptions } from "@/app/api/auth/[...nextauth]/route";
+import { authOptions } from "@/lib/auth-options";
 import connectToDatabase from "@/lib/mongoose";
 import TradeQuoteRateLimit from "@/models/TradeQuoteRateLimit";
 import { readBoundedTradingJson, readBoundedTradingResponse } from "@/lib/trading-http";
