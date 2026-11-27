@@ -1,17 +1,5 @@
 services:
   - type: web
-    name: fintrack-web
-    runtime: node
-    rootDir: web
-    plan: free
-    buildCommand: npm ci && npm run build
-    startCommand: npm run start
-    healthCheckPath: /
-    envVars:
-      - key: NODE_VERSION
-        value: 20.19.0
-
-  - type: web
     name: fintrack-pipeline
     runtime: python
     rootDir: data_pipeline
