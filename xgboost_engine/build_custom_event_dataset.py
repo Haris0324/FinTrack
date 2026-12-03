@@ -219,13 +219,14 @@ def write_outputs(df: pd.DataFrame) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", default=str(DATA_DIR / "btc_news_price_reaction.parquet"))
-    parser.add_argument("--supplemental-news", default=None)
+    parser.add_argument("--supplemental-news", nargs="*", default=[])
     parser.add_argument("--hourly-btc", default=None)
     args = parser.parse_args()
     raw = read_table(args.input)
     frames = [map_primary_columns(raw)]
     if args.supplemental_news and args.hourly_btc:
-        frames.append(load_supplemental_news(args.supplemental_news, args.hourly_btc))
+        for supplemental_path in args.supplemental_news:
+            frames.append(load_supplemental_news(supplemental_path, args.hourly_btc))
     clean = clean_events(pd.concat(frames, ignore_index=True, sort=False))
     write_outputs(clean)
 
