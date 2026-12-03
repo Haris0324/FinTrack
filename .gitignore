@@ -38,3 +38,6 @@ xgboost_engine/xgboost_model/legacy_backup/
 xgboost_engine/data/
 *.log
 logs/
+
+xgboost_engine/custom_data/
+.venv-data/
