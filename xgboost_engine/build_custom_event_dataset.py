@@ -30,6 +30,16 @@ ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "custom_data"
 OUT_DIR = DATA_DIR / "fintrack_event_dataset"
 
+def read_table(path: str | Path) -> pd.DataFrame:
+    """Read one file or recursively combine a partitioned Parquet directory."""
+    path = Path(path)
+    if path.is_dir():
+        files = sorted(path.rglob("*.parquet"))
+        if not files:
+            raise FileNotFoundError(f"No Parquet files found under {path}")
+        return pd.concat([pd.read_parquet(file) for file in files], ignore_index=True, sort=False)
+    return pd.read_parquet(path) if str(path).lower().endswith("parquet") else pd.read_csv(path)
+
 
 def first_column(frame: pd.DataFrame, names: list[str]) -> str | None:
     normalized = {str(c).lower().replace(" ", "_"): c for c in frame.columns}
@@ -135,8 +145,8 @@ def clean_events(df: pd.DataFrame) -> pd.DataFrame:
 
 def load_supplemental_news(news_path: str, candles_path: str) -> pd.DataFrame:
     """Align a metadata-only news file to hourly BTC candles with merge_asof."""
-    news = pd.read_parquet(news_path) if str(news_path).lower().endswith("parquet") else pd.read_csv(news_path)
-    candles = pd.read_parquet(candles_path) if str(candles_path).lower().endswith("parquet") else pd.read_csv(candles_path)
+    news = read_table(news_path)
+    candles = read_table(candles_path)
     time_col = first_column(news, ["datetime", "date_time", "published_at", "timestamp", "date"])
     title_col = first_column(news, ["headline", "title", "news_title"])
     if not time_col or not title_col:
@@ -208,7 +218,7 @@ def main() -> None:
     parser.add_argument("--supplemental-news", default=None)
     parser.add_argument("--hourly-btc", default=None)
     args = parser.parse_args()
-    raw = pd.read_parquet(args.input)
+    raw = read_table(args.input)
     frames = [map_primary_columns(raw)]
     if args.supplemental_news and args.hourly_btc:
         frames.append(load_supplemental_news(args.supplemental_news, args.hourly_btc))
