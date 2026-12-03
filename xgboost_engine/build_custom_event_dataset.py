@@ -156,7 +156,7 @@ def load_supplemental_news(news_path: str, candles_path: str) -> pd.DataFrame:
     if not time_col or not title_col:
         raise ValueError("Supplemental news needs a timestamp and headline/title column")
     news_df = pd.DataFrame({
-        "published_at": pd.to_datetime(news[time_col], utc=True, errors="coerce"),
+        "published_at": pd.to_datetime(news[time_col], utc=True, errors="coerce").astype("datetime64[ns, UTC]"),
         "title": news[title_col].astype("string").fillna(""),
         "summary": news[first_column(news, ["summary", "article_text", "description"])] if first_column(news, ["summary", "article_text", "description"]) else "",
         "source": news[first_column(news, ["source", "publisher"])] if first_column(news, ["source", "publisher"]) else "",
@@ -184,6 +184,7 @@ def load_supplemental_news(news_path: str, candles_path: str) -> pd.DataFrame:
         candle_time = pd.to_datetime(candles["timestamp"], utc=True, errors="coerce")
     else:
         candle_time = pd.to_datetime(candles.iloc[:, 0], unit="ms", utc=True, errors="coerce")
+    candle_time = pd.Series(candle_time, index=candles.index).astype("datetime64[ns, UTC]")
     price_col = first_column(candles, ["open", "open_price"])
     if not price_col:
         price_col = candles.columns[1]
