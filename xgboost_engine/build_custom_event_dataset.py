@@ -100,7 +100,12 @@ def map_primary_columns(df: pd.DataFrame) -> pd.DataFrame:
 def clean_events(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
     df["title_clean"] = df["title"].map(normalize_title)
-    df = df[df["published_at"].notna() & df["title_clean"].str.len().ge(12)]
+    as_of = pd.Timestamp.now(tz="UTC")
+    df = df[
+        df["published_at"].notna()
+        & df["title_clean"].str.len().ge(12)
+        & df["published_at"].le(as_of)
+    ]
     df = df.sort_values("published_at").reset_index(drop=True)
     df["event_id"] = [event_id(t, ts) for t, ts in zip(df["title_clean"], df["published_at"])]
     df = df.drop_duplicates("event_id", keep="first")
