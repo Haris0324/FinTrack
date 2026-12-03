@@ -14,7 +14,6 @@ import os
 import numpy as np
 import pandas as pd
 import joblib
-from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
 from sklearn.impute import SimpleImputer
 
@@ -53,6 +52,15 @@ FEATURE_COLUMNS = [
     "has_elon_musk",
     "has_microstrategy",
     "entity_count",
+    # Event-topic flags extracted from the headline
+    "topic_regulation",
+    "topic_etf",
+    "topic_macro",
+    "topic_exchange",
+    "topic_security",
+    "topic_adoption",
+    "topic_mining",
+    "topic_stablecoin",
     # Time
     "hour_of_day",
     "day_of_week",
@@ -141,19 +149,15 @@ def prepare_news_features(dataset_filename: str = None):
     # The feature space is already small (26 features) and meaningful.
     # PCA would destroy interpretability of FinBERT features.
 
-    # ── Train / test split ────────────────────────────────────────────────────
-    print("\nSplitting 80% train / 20% test (stratified)...")
-    try:
-        X_train, X_test, y_train, y_test, y_imp_train, y_imp_test = train_test_split(
-            X_scaled, y_direction, y_high_impact,
-            test_size=0.20, random_state=42, stratify=y_direction
-        )
-    except ValueError:
-        # Fallback if a class has too few samples for stratification
-        X_train, X_test, y_train, y_test, y_imp_train, y_imp_test = train_test_split(
-            X_scaled, y_direction, y_high_impact,
-            test_size=0.20, random_state=42
-        )
+    # ── Chronological train / test split ──────────────────────────────────────
+    # Random splits leak future market regimes into the test set and inflate
+    # accuracy.  The dataset builder sorts by publication time, so the final
+    # 20% is a genuine forward-looking holdout.
+    print("\nSplitting chronologically: first 80% train / final 20% test...")
+    split_at = max(1, int(len(X_scaled) * 0.80))
+    X_train, X_test = X_scaled[:split_at], X_scaled[split_at:]
+    y_train, y_test = y_direction[:split_at], y_direction[split_at:]
+    y_imp_train, y_imp_test = y_high_impact[:split_at], y_high_impact[split_at:]
 
     print(f"  Train: {X_train.shape} | Test: {X_test.shape}")
 

@@ -53,6 +53,17 @@ KNOWN_ENTITIES = [
     "Coinbase", "Ethereum", "Solana", "XRP", "Elon Musk", "MicroStrategy"
 ]
 
+EVENT_TOPICS = {
+    "topic_regulation": ("sec", "regulation", "regulator", "lawsuit", "ban", "legal"),
+    "topic_etf": ("etf", "exchange traded fund"),
+    "topic_macro": ("fed", "federal reserve", "interest rate", "inflation", "cpi", "jobs report"),
+    "topic_exchange": ("binance", "coinbase", "exchange", "liquidation", "outage"),
+    "topic_security": ("hack", "exploit", "stolen", "breach", "vulnerability"),
+    "topic_adoption": ("adoption", "payment", "merchant", "institution", "treasury", "reserve"),
+    "topic_mining": ("miner", "mining", "hashrate", "halving"),
+    "topic_stablecoin": ("stablecoin", "tether", "usdc"),
+}
+
 FEATURE_COLUMNS = [
     "finbert_positive_prob", "finbert_negative_prob", "finbert_neutral_prob",
     "finbert_confidence", "sentiment_encoded", "relevance_weight",
@@ -60,6 +71,8 @@ FEATURE_COLUMNS = [
     "has_bitcoin", "has_sec", "has_federal_reserve", "has_blackrock",
     "has_binance", "has_coinbase", "has_ethereum", "has_solana",
     "has_xrp", "has_elon_musk", "has_microstrategy", "entity_count",
+    "topic_regulation", "topic_etf", "topic_macro", "topic_exchange",
+    "topic_security", "topic_adoption", "topic_mining", "topic_stablecoin",
     "hour_of_day", "day_of_week", "title_word_count",
     "score_x_relevance", "bull_bear_spread", "price_at_news",
 ]
@@ -191,6 +204,8 @@ def _build_news_feature_vector(
         col = "has_" + ent.lower().replace(" ", "_").replace(".", "")
         ent_flags[col] = 1 if (entities and ent in entities) else 0
     entity_count = len(entities) if entities else 0
+    title_lower = str(title or "").lower()
+    topic_flags = {name: int(any(term in title_lower for term in terms)) for name, terms in EVENT_TOPICS.items()}
 
     feat_dict = {
         "finbert_positive_prob": pos_prob,
@@ -203,6 +218,7 @@ def _build_news_feature_vector(
         "source_weight":         src_weight,
         **ent_flags,
         "entity_count":          entity_count,
+        **topic_flags,
         "hour_of_day":           hour_of_day,
         "day_of_week":           day_of_week,
         "title_word_count":      title_word_count,

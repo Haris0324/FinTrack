@@ -50,6 +50,7 @@ import os
 import sys
 import time
 import json
+import re
 import requests
 import pandas as pd
 from datetime import datetime, timezone, timedelta
@@ -98,6 +99,17 @@ RELEVANCE_WEIGHTS = {
 KNOWN_ENTITIES = ["Bitcoin", "SEC", "Federal Reserve", "BlackRock", "Binance",
                   "Coinbase", "Ethereum", "Solana", "XRP", "Elon Musk", "MicroStrategy"]
 
+EVENT_TOPICS = {
+    "topic_regulation": ("sec", "regulation", "regulator", "lawsuit", "ban", "legal"),
+    "topic_etf": ("etf", "exchange traded fund"),
+    "topic_macro": ("fed", "federal reserve", "interest rate", "inflation", "cpi", "jobs report"),
+    "topic_exchange": ("binance", "coinbase", "exchange", "liquidation", "outage"),
+    "topic_security": ("hack", "exploit", "stolen", "breach", "vulnerability"),
+    "topic_adoption": ("adoption", "payment", "merchant", "institution", "treasury", "reserve"),
+    "topic_mining": ("miner", "mining", "hashrate", "halving"),
+    "topic_stablecoin": ("stablecoin", "tether", "usdc"),
+}
+
 
 # ── Binance 3-hour price fetcher ──────────────────────────────────────────────
 def fetch_btc_price_3h_after(published_at: datetime, retries: int = 3) -> float | None:
@@ -139,6 +151,45 @@ def fetch_btc_price_3h_after(published_at: datetime, retries: int = 3) -> float 
     return None
 
 
+def fetch_btc_price_at(published_at: datetime, retries: int = 3) -> float | None:
+    """Return the exact historical hourly open; never substitute live price."""
+    start_ms = int(published_at.timestamp() * 1000)
+    for attempt in range(retries):
+        try:
+            resp = requests.get(BINANCE_KLINES_URL, params={
+                "symbol": "BTCUSDT", "interval": "1h", "startTime": start_ms, "limit": 1
+            }, timeout=8)
+            if resp.status_code == 200 and resp.json():
+                return float(resp.json()[0][1])
+        except Exception as exc:
+            print(f"  Binance historical-price warning (attempt {attempt + 1}): {exc}")
+        time.sleep(0.5 * (attempt + 1))
+    return None
+
+def fetch_horizon_prices(published_at: datetime, retries: int = 3) -> dict:
+    """Fetch one hourly window around an event for multiple clean horizons."""
+    start = published_at - timedelta(hours=3)
+    for attempt in range(retries):
+        try:
+            response = requests.get(BINANCE_KLINES_URL, params={
+                "symbol": "BTCUSDT", "interval": "1h",
+                "startTime": int(start.timestamp() * 1000), "limit": 28,
+            }, timeout=8)
+            if response.status_code == 200:
+                candles = response.json()
+                if candles:
+                    prices = {}
+                    for candle in candles:
+                        candle_time = datetime.fromtimestamp(candle[0] / 1000, tz=timezone.utc)
+                        offset_hours = round((candle_time - published_at).total_seconds() / 3600)
+                        prices[offset_hours] = float(candle[1])
+                    return prices
+        except Exception as exc:
+            print(f"  Binance horizon warning (attempt {attempt + 1}): {exc}")
+        time.sleep(0.5 * (attempt + 1))
+    return {}
+
+
 # ── Feature engineering ───────────────────────────────────────────────────────
 def get_source_weight(source: str) -> float:
     if not source:
@@ -157,6 +208,10 @@ def extract_entity_flags(entities: list) -> dict:
         flags[col] = 1 if ent in entities else 0
     flags["entity_count"] = len(entities) if entities else 0
     return flags
+
+def extract_topic_flags(title: str) -> dict:
+    text = str(title or "").lower()
+    return {name: int(any(term in text for term in terms)) for name, terms in EVENT_TOPICS.items()}
 
 
 def build_features(article: dict) -> dict | None:
@@ -226,6 +281,7 @@ def build_features(article: dict) -> dict | None:
         "source_weight":         src_weight,
         # Entity features
         **entity_flags,
+        **extract_topic_flags(title),
         # Time features
         "hour_of_day":           hour_of_day,
         "day_of_week":           day_of_week,
@@ -287,6 +343,7 @@ def build_dataset():
     print(f"(This may take a few minutes due to Binance API rate limits)\n")
 
     rows = []
+    seen_events = set()
     skipped_no_features   = 0
     skipped_no_btc_price  = 0
     skipped_too_recent    = 0
@@ -305,11 +362,20 @@ def build_dataset():
         pub_str = feat_row["_published_at"]
         pub_dt  = datetime.fromisoformat(pub_str)
 
-        # Fetch 3h BTC price from Binance
-        btc_3h = fetch_btc_price_3h_after(pub_dt)
-        if btc_3h is None:
-            skipped_too_recent += 1
+        # Do not trust a live-price fallback stored by the ingestion service.
+        # Training labels require an exact historical anchor price.
+        normalized_title = re.sub(r"[^a-z0-9 ]", " ", feat_row["_title"].lower()).strip()
+        event_key = f"{normalized_title}|{int(pub_dt.timestamp() // 7200)}"
+        if event_key in seen_events:
             continue
+        seen_events.add(event_key)
+        horizon_prices = fetch_horizon_prices(pub_dt)
+        exact_price = horizon_prices.get(0)
+        btc_3h = horizon_prices.get(3)
+        if exact_price is None or btc_3h is None:
+            skipped_no_btc_price += 1
+            continue
+        feat_row["price_at_news"] = exact_price
 
         # Compute target
         price_at = feat_row["price_at_news"]
@@ -319,6 +385,17 @@ def build_dataset():
         feat_row["actual_return_3h_pct"] = ret_pct
         feat_row["target_direction"]     = label_direction(ret_pct)
         feat_row["target_high_impact"]   = int(abs(ret_pct) > HIGH_IMPACT_THRESHOLD)
+
+        # Additional horizons let downstream models specialize by time frame.
+        for hours in (1, 24):
+            future_price = horizon_prices.get(hours)
+            if future_price is not None:
+                feat_row[f"btc_price_{hours}h_after"] = future_price
+                feat_row[f"actual_return_{hours}h_pct"] = round((future_price - exact_price) / exact_price * 100, 4)
+        for hours in (1, 3):
+            prior_price = horizon_prices.get(-hours)
+            if prior_price is not None:
+                feat_row[f"actual_return_{hours}h_before_pct"] = round((exact_price - prior_price) / prior_price * 100, 4)
 
         rows.append(feat_row)
         processed += 1
@@ -340,6 +417,9 @@ def build_dataset():
         return
 
     df = pd.DataFrame(rows)
+
+    # Keep the dataset explicitly event-based and reproducible.
+    df = df.drop_duplicates(subset=["_title", "_published_at"]).sort_values("_published_at")
 
     # Class distribution
     dir_counts = df["target_direction"].value_counts().sort_index()

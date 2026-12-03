@@ -3,6 +3,7 @@ import time
 import requests
 import smtplib
 import ssl
+import hashlib
 from email.message import EmailMessage
 from datetime import datetime, timezone, timedelta
 from pymongo import MongoClient, ASCENDING
@@ -22,6 +23,7 @@ FINBERT_API_URL = os.getenv("FINBERT_API_URL", "http://localhost:8000/predict")
 FINBERT_BATCH_API_URL = os.getenv("FINBERT_BATCH_API_URL", "http://localhost:8000/predict/batch")
 EXPIRY_SECONDS = 48 * 3600  # 48-Hour (2 Days) Expiry constant
 DEFAULT_BATCH_SIZE = 32
+BINANCE_KLINES_URL = "https://api.binance.com/api/v3/klines"
 
 from scraper import run_scraper
 
@@ -78,6 +80,69 @@ def fetch_btc_price_at(dt: datetime) -> float:
         pass
 
     return fetch_live_btc_price()
+
+def fetch_historical_hourly_open(dt: datetime):
+    """Fetch an exact historical BTC hourly open; return None on failure."""
+    if not dt:
+        return None
+    if not dt.tzinfo:
+        dt = dt.replace(tzinfo=timezone.utc)
+    try:
+        response = requests.get(BINANCE_KLINES_URL, params={
+            "symbol": "BTCUSDT", "interval": "1h",
+            "startTime": int(dt.timestamp() * 1000), "limit": 1,
+        }, timeout=8)
+        if response.status_code == 200 and response.json():
+            return float(response.json()[0][1])
+    except Exception as exc:
+        print(f"Historical verification price unavailable: {type(exc).__name__}")
+    return None
+
+def verify_pending_predictions(collection):
+    """Attach real 3-hour outcomes to mature predictions in MongoDB."""
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=3, minutes=5)
+    pending = collection.find({
+        "published_at": {"$lte": cutoff},
+        "btc_3h_labelled": {"$ne": True},
+    }, {
+        "published_at": 1, "predicted_direction": 1, "price_at_news": 1,
+    }).sort("published_at", ASCENDING).limit(100)
+
+    verified = 0
+    for doc in pending:
+        pub_dt = doc.get("published_at")
+        if isinstance(pub_dt, str):
+            try:
+                pub_dt = datetime.fromisoformat(pub_dt.replace("Z", "+00:00"))
+            except ValueError:
+                continue
+        if not pub_dt or not pub_dt.tzinfo:
+            pub_dt = pub_dt.replace(tzinfo=timezone.utc) if pub_dt else None
+        if not pub_dt:
+            continue
+        p0 = fetch_historical_hourly_open(pub_dt)
+        p3 = fetch_historical_hourly_open(pub_dt + timedelta(hours=3))
+        if not p0 or not p3:
+            continue
+        ret = round((p3 - p0) / p0 * 100, 4)
+        actual = "BULLISH" if ret > 0.5 else ("BEARISH" if ret < -0.5 else "NEUTRAL")
+        predicted = doc.get("predicted_direction")
+        collection.update_one({"_id": doc["_id"]}, {"$set": {
+            "price_at_news_verified": round(p0, 2),
+            "btc_price_3h_after": round(p3, 2),
+            "actual_return_3h_pct": ret,
+            "target_direction": {"BEARISH": 0, "NEUTRAL": 1, "BULLISH": 2}[actual],
+            "target_high_impact": int(abs(ret) >= 2.0),
+            "actual_direction_3h": actual,
+            "prediction_correct_3h": predicted == actual if predicted else None,
+            "btc_3h_labelled": True,
+            "prediction_verified": True,
+            "verification_status": "VERIFIED",
+            "verified_at": datetime.now(timezone.utc),
+        }})
+        verified += 1
+    if verified:
+        print(f"Verified {verified} mature 3-hour predictions against Binance history")
 
 def load_local_finbert():
     global tokenizer, model, device
@@ -254,6 +319,7 @@ def process_and_store():
         return
 
     runtime = collection.database["pipelinestats"]
+    verify_pending_predictions(collection)
     started_clock = time.monotonic()
     runtime.update_one(
         {"_id": "admin_runtime"},
@@ -298,19 +364,27 @@ def _process_and_store(collection):
 
     # Scrape fresh 48-hour articles
     articles = run_scraper()
-    
+    now_utc = datetime.now(timezone.utc)
     unprocessed_articles = []
+    seen_hashes = set()
     for article in articles:
-        existing = collection.find_one({"link": article["link"]})
-        if not existing:
+        fingerprint = article.get("content_hash")
+        if not fingerprint:
+            normalized = " ".join(str(article.get("title", "")).lower().split())
+            bucket = int((article.get("published_at") or now_utc).timestamp() // (2 * 3600))
+            fingerprint = hashlib.sha256(f"{normalized}|{bucket}".encode()).hexdigest()
+            article["content_hash"] = fingerprint
+        if fingerprint in seen_hashes:
+            continue
+        seen_hashes.add(fingerprint)
+        existing = collection.find_one({"content_hash": fingerprint}, {"_id": 1})
+        if not existing and not collection.find_one({"link": article["link"]}, {"_id": 1}):
             unprocessed_articles.append(article)
 
     if not unprocessed_articles:
         print("Pipeline Cycle Complete. No new articles to process.")
         return 0
 
-    now_utc = datetime.now(timezone.utc)
-    live_btc_price = fetch_live_btc_price()
     new_inserts = 0
     total_entities_extracted = 0
     admin_config = {}

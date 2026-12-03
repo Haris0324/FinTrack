@@ -4,6 +4,7 @@ from bs4 import BeautifulSoup
 import time
 from datetime import datetime, timezone, timedelta
 import re
+import hashlib
 import nltk
 import os
 from nltk.corpus import stopwords
@@ -29,6 +30,32 @@ RSS_FEEDS = [
     "https://news.google.com/rss/search?q=bitcoin+reuters",
     "https://news.google.com/rss/search?q=bitcoin+bloomberg"
 ]
+
+# Broad enough to keep macro/regulatory stories that move BTC, but rejects
+# generic crypto noise before it reaches the NLP and XGBoost stages.
+RELEVANCE_TERMS = (
+    "bitcoin", "btc", "crypto", "cryptocurrency", "digital asset", "blockchain",
+    "ethereum", "etf", "sec", "federal reserve", "fed", "interest rate",
+    "inflation", "cpi", "jobs report", "treasury", "binance", "coinbase",
+    "blackrock", "microstrategy", "mining", "halving", "stablecoin", "tether",
+    "hack", "exploit", "regulation", "sanction", "tariff", "recession"
+)
+
+def normalize_title(title: str) -> str:
+    """Normalize titles so syndicated copies share one event fingerprint."""
+    value = re.sub(r"\[[^\]]*\]|\([^)]*\)|[^a-z0-9 ]", " ", (title or "").lower())
+    value = re.sub(r"\b(latest|breaking|update|exclusive)\b", " ", value)
+    return re.sub(r"\s+", " ", value).strip()
+
+def article_fingerprint(title: str, published_at: datetime) -> str:
+    """Use a title + 2-hour publication bucket to collapse syndication."""
+    bucket = int(published_at.timestamp() // (2 * 3600))
+    raw = f"{normalize_title(title)}|{bucket}".encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+def is_relevant_story(title: str, summary: str) -> bool:
+    text = f"{title} {summary}".lower()
+    return any(term in text for term in RELEVANCE_TERMS)
 
 def get_admin_scraping_settings():
     """Load admin-managed feeds and filters; use existing behavior on first setup."""
@@ -93,6 +120,8 @@ def fetch_rss_news():
             for entry in feed.entries[:10]:
                 title = entry.get("title", "")
                 summary = entry.get("summary", "")
+                if not title.strip() or not is_relevant_story(title, summary):
+                    continue
                 if watched_keywords and not any(word in f"{title} {summary}".lower() for word in watched_keywords):
                     continue
                 published_raw = entry.get("published_parsed") or entry.get("published") or entry.get("updated")
@@ -144,7 +173,13 @@ def run_scraper():
     raw_articles = fetch_rss_news()
     
     cleaned_articles = []
+    seen_fingerprints = set()
     for article in raw_articles:
+        fingerprint = article_fingerprint(article["title"], article["published_at"])
+        if fingerprint in seen_fingerprints:
+            continue
+        seen_fingerprints.add(fingerprint)
+        article["content_hash"] = fingerprint
         base_clean = clean_html(article["summary"])
         article["content_cleaned"] = clean_text_advanced(base_clean)
         cleaned_articles.append(article)
