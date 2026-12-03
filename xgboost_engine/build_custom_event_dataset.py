@@ -133,6 +133,60 @@ def clean_events(df: pd.DataFrame) -> pd.DataFrame:
     return df[[c for c in cols if c in df.columns]].sort_values("published_at").reset_index(drop=True)
 
 
+def load_supplemental_news(news_path: str, candles_path: str) -> pd.DataFrame:
+    """Align a metadata-only news file to hourly BTC candles with merge_asof."""
+    news = pd.read_parquet(news_path) if str(news_path).lower().endswith("parquet") else pd.read_csv(news_path)
+    candles = pd.read_parquet(candles_path) if str(candles_path).lower().endswith("parquet") else pd.read_csv(candles_path)
+    time_col = first_column(news, ["datetime", "date_time", "published_at", "timestamp", "date"])
+    title_col = first_column(news, ["headline", "title", "news_title"])
+    if not time_col or not title_col:
+        raise ValueError("Supplemental news needs a timestamp and headline/title column")
+    news_df = pd.DataFrame({
+        "published_at": pd.to_datetime(news[time_col], utc=True, errors="coerce"),
+        "title": news[title_col].astype("string").fillna(""),
+        "summary": news[first_column(news, ["summary", "article_text", "description"])] if first_column(news, ["summary", "article_text", "description"]) else "",
+        "source": news[first_column(news, ["source", "publisher"])] if first_column(news, ["source", "publisher"]) else "",
+        "url": news[first_column(news, ["url", "link"])] if first_column(news, ["url", "link"]) else "",
+        "language": "",
+        "event_type": "supplemental",
+    })
+    if "open_time" in candles:
+        candle_time = pd.to_datetime(candles["open_time"], utc=True, errors="coerce")
+    elif "timestamp" in candles:
+        candle_time = pd.to_datetime(candles["timestamp"], utc=True, errors="coerce")
+    else:
+        candle_time = pd.to_datetime(candles.iloc[:, 0], unit="ms", utc=True, errors="coerce")
+    price_col = first_column(candles, ["open", "open_price"])
+    if not price_col:
+        price_col = candles.columns[1]
+    prices = pd.DataFrame({"candle_time": candle_time, "price": pd.to_numeric(candles[price_col], errors="coerce")}).dropna().sort_values("candle_time")
+    result = news_df.dropna(subset=["published_at"]).copy()
+    result = result.sort_values("published_at")
+    for minutes in [60, 240, 1440]:
+        targets = result[["published_at"]].copy()
+        targets["target_time"] = targets["published_at"] + pd.to_timedelta(minutes, unit="m")
+        joined = pd.merge_asof(targets.sort_values("target_time"), prices, left_on="target_time", right_on="candle_time", direction="backward")
+        result[f"_price_after_{minutes}"] = joined["price"].to_numpy()
+    before = result[["published_at"]].copy()
+    before["target_time"] = before["published_at"] - pd.Timedelta(hours=1)
+    before_joined = pd.merge_asof(before.sort_values("target_time"), prices, left_on="target_time", right_on="candle_time", direction="backward")
+    result["_price_before_60"] = before_joined["price"].to_numpy()
+    anchor = pd.merge_asof(result.sort_values("published_at"), prices, left_on="published_at", right_on="candle_time", direction="backward")
+    result["_price_at_event"] = anchor["price"].to_numpy()
+    for minutes in [60, 240, 1440]:
+        result[f"forward_return_{minutes}m_pct"] = (result[f"_price_after_{minutes}"] - result["_price_at_event"]) / result["_price_at_event"] * 100
+        result[f"outcome_status_{minutes}m"] = np.where(result[f"_price_after_{minutes}"].notna(), "observed", "pending")
+    result["backward_return_60m_pct"] = (result["_price_at_event"] - result["_price_before_60"]) / result["_price_before_60"] * 100
+    result["backward_return_240m_pct"] = np.nan
+    result["forward_return_1m_pct"] = np.nan
+    result["forward_return_5m_pct"] = np.nan
+    result["forward_return_15m_pct"] = np.nan
+    result["outcome_status_1m"] = "unavailable"
+    result["outcome_status_5m"] = "unavailable"
+    result["outcome_status_15m"] = "unavailable"
+    return result
+
+
 def write_outputs(df: pd.DataFrame) -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     df.to_parquet(OUT_DIR / "fintrack_btc_news_events.parquet", index=False)
@@ -151,9 +205,14 @@ def write_outputs(df: pd.DataFrame) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", default=str(DATA_DIR / "btc_news_price_reaction.parquet"))
+    parser.add_argument("--supplemental-news", default=None)
+    parser.add_argument("--hourly-btc", default=None)
     args = parser.parse_args()
     raw = pd.read_parquet(args.input)
-    clean = clean_events(map_primary_columns(raw))
+    frames = [map_primary_columns(raw)]
+    if args.supplemental_news and args.hourly_btc:
+        frames.append(load_supplemental_news(args.supplemental_news, args.hourly_btc))
+    clean = clean_events(pd.concat(frames, ignore_index=True, sort=False))
     write_outputs(clean)
 
 
