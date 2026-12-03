@@ -147,6 +147,10 @@ def load_supplemental_news(news_path: str, candles_path: str) -> pd.DataFrame:
     """Align a metadata-only news file to hourly BTC candles with merge_asof."""
     news = read_table(news_path)
     candles = read_table(candles_path)
+    asset_col = first_column(news, ["asset", "symbol", "ticker"])
+    if asset_col:
+        asset = news[asset_col].astype("string").str.upper()
+        news = news[asset.isin(["BTC", "BITCOIN", "GENERAL_MACRO"])]
     time_col = first_column(news, ["datetime", "date_time", "published_at", "timestamp", "date"])
     title_col = first_column(news, ["headline", "title", "news_title"])
     if not time_col or not title_col:
