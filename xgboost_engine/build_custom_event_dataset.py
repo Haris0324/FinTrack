@@ -165,7 +165,21 @@ def load_supplemental_news(news_path: str, candles_path: str) -> pd.DataFrame:
         "event_type": "supplemental",
     })
     if "open_time" in candles:
-        candle_time = pd.to_datetime(candles["open_time"], utc=True, errors="coerce")
+        raw_open_time = candles["open_time"]
+        if pd.api.types.is_numeric_dtype(raw_open_time):
+            numeric_open_time = pd.to_numeric(raw_open_time, errors="coerce")
+            units = np.where(numeric_open_time.abs() >= 1e14, "us", "ms")
+            candle_time = pd.to_datetime(numeric_open_time, utc=True, errors="coerce")
+            microsecond_mask = pd.Series(units, index=raw_open_time.index).eq("us")
+            candle_time.loc[microsecond_mask] = pd.to_datetime(
+                numeric_open_time.loc[microsecond_mask], unit="us", utc=True, errors="coerce"
+            )
+            millisecond_mask = ~microsecond_mask
+            candle_time.loc[millisecond_mask] = pd.to_datetime(
+                numeric_open_time.loc[millisecond_mask], unit="ms", utc=True, errors="coerce"
+            )
+        else:
+            candle_time = pd.to_datetime(raw_open_time, utc=True, errors="coerce")
     elif "timestamp" in candles:
         candle_time = pd.to_datetime(candles["timestamp"], utc=True, errors="coerce")
     else:
