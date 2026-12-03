@@ -67,9 +67,12 @@ def map_primary_columns(df: pd.DataFrame) -> pd.DataFrame:
     if not time_col or not title_col:
         raise ValueError(f"Could not identify timestamp/title columns: {list(df.columns)}")
 
+    title_values = df[title_col].astype("string").fillna("")
+    if str(title_col).lower() == "event_id":
+        title_values = "primary_event_" + title_values
     out = pd.DataFrame({
         "published_at": pd.to_datetime(df[time_col], utc=True, errors="coerce"),
-        "title": df[title_col].astype("string").fillna(""),
+        "title": title_values,
     })
     for target, candidates in {
         "summary": ["summary", "rss_summary", "description"],
