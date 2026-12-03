@@ -62,8 +62,8 @@ def event_id(title: str, timestamp: pd.Timestamp) -> str:
 
 
 def map_primary_columns(df: pd.DataFrame) -> pd.DataFrame:
-    time_col = first_column(df, ["first_seen_at", "published_at", "datetime", "timestamp", "event_time"])
-    title_col = first_column(df, ["title", "headline", "news_title"])
+    time_col = first_column(df, ["source_published_at", "published_at", "first_seen_at", "datetime", "timestamp", "event_time", "entry_at"])
+    title_col = first_column(df, ["title", "headline", "news_title", "event_id"])
     if not time_col or not title_col:
         raise ValueError(f"Could not identify timestamp/title columns: {list(df.columns)}")
 
