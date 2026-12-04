@@ -12,26 +12,119 @@ export async function PUT(request: Request) {
   }
   try {
     const body: unknown = await request.json();
-    const { highImpactThresholdPct, emailAlertsEnabled, alertEmail } = body as {
-      highImpactThresholdPct?: unknown; emailAlertsEnabled?: unknown; alertEmail?: unknown;
-    };
-    if (typeof highImpactThresholdPct !== "number" || !Number.isFinite(highImpactThresholdPct) || highImpactThresholdPct < 0.25 || highImpactThresholdPct > 15) {
-      return NextResponse.json({ error: "Impact threshold must be between 0.25% and 15%" }, { status: 400 });
+    const {
+      highImpactThresholdPct,
+      mediumImpactThresholdPct,
+      emailAlertsEnabled,
+      alertEmail,
+      whatsappChannelEnabled,
+      whatsappChannelName,
+      whatsappChannelUrl,
+      whatsappWebhookUrl,
+      whatsappAutoBroadcast,
+      batchDigestIntervalMins,
+    } = body as Record<string, unknown>;
+
+    if (
+      typeof highImpactThresholdPct !== "number" ||
+      !Number.isFinite(highImpactThresholdPct) ||
+      highImpactThresholdPct < 0.25 ||
+      highImpactThresholdPct > 15
+    ) {
+      return NextResponse.json(
+        { error: "High impact threshold must be between 0.25% and 15%" },
+        { status: 400 }
+      );
     }
-    if (typeof emailAlertsEnabled !== "boolean" || typeof alertEmail !== "string" || (emailAlertsEnabled && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(alertEmail))) {
-      return NextResponse.json({ error: "Enter a valid alert email and notification setting" }, { status: 400 });
+
+    const mediumPct =
+      typeof mediumImpactThresholdPct === "number" &&
+      Number.isFinite(mediumImpactThresholdPct) &&
+      mediumImpactThresholdPct >= 0.1 &&
+      mediumImpactThresholdPct < highImpactThresholdPct
+        ? mediumImpactThresholdPct
+        : 0.5;
+
+    if (
+      typeof emailAlertsEnabled !== "boolean" ||
+      typeof alertEmail !== "string" ||
+      (emailAlertsEnabled && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(alertEmail))
+    ) {
+      return NextResponse.json(
+        { error: "Enter a valid alert email and notification setting" },
+        { status: 400 }
+      );
     }
+
+    const waEnabled = typeof whatsappChannelEnabled === "boolean" ? whatsappChannelEnabled : true;
+    const waAuto = typeof whatsappAutoBroadcast === "boolean" ? whatsappAutoBroadcast : true;
+    const waName =
+      typeof whatsappChannelName === "string" && whatsappChannelName.trim()
+        ? whatsappChannelName.trim()
+        : "FinTrack Official BTC Signals";
+    const waUrl =
+      typeof whatsappChannelUrl === "string" && whatsappChannelUrl.trim()
+        ? whatsappChannelUrl.trim()
+        : "https://whatsapp.com/channel/0029VbFinTrackSignals";
+    const waWebhook =
+      typeof whatsappWebhookUrl === "string" ? whatsappWebhookUrl.trim() : "";
+
+    if (waEnabled && waUrl && !/^https:\/\/(whatsapp\.com|chat\.whatsapp\.com|wa\.me)\//i.test(waUrl)) {
+      return NextResponse.json(
+        { error: "WhatsApp Channel / Community URL must start with https://whatsapp.com/, https://chat.whatsapp.com/, or https://wa.me/" },
+        { status: 400 }
+      );
+    }
+    if (waWebhook && !/^https?:\/\//i.test(waWebhook)) {
+      return NextResponse.json(
+        { error: "WhatsApp webhook URL must start with http:// or https://" },
+        { status: 400 }
+      );
+    }
+
+    const batchMins =
+      typeof batchDigestIntervalMins === "number" &&
+      Number.isFinite(batchDigestIntervalMins) &&
+      batchDigestIntervalMins >= 5 &&
+      batchDigestIntervalMins <= 1440
+        ? Math.round(batchDigestIntervalMins)
+        : 60;
+
     await connectToDatabase();
     const db = mongoose.connection.db;
     if (!db) throw new Error("Database unavailable");
-    await db.collection<{ _id: string; highImpactThresholdPct?: number; emailAlertsEnabled?: boolean; alertEmail?: string; updatedAt?: Date; updatedBy?: string }>("adminconfig").updateOne(
+
+    await db.collection<{ _id: string } & Record<string, unknown>>("adminconfig").updateOne(
       { _id: "configuration" },
-      { $set: { highImpactThresholdPct, emailAlertsEnabled, alertEmail: alertEmail.trim().toLowerCase(), updatedAt: new Date(), updatedBy: session?.user?.email ?? "" } },
-      { upsert: true },
+      {
+        $set: {
+          highImpactThresholdPct,
+          mediumImpactThresholdPct: mediumPct,
+          emailAlertsEnabled,
+          alertEmail: alertEmail.trim().toLowerCase(),
+          whatsappChannelEnabled: waEnabled,
+          whatsappChannelName: waName,
+          whatsappChannelUrl: waUrl,
+          whatsappWebhookUrl: waWebhook,
+          whatsappAutoBroadcast: waAuto,
+          batchDigestIntervalMins: batchMins,
+          updatedAt: new Date(),
+          updatedBy: session?.user?.email ?? "",
+        },
+      },
+      { upsert: true }
     );
-    return NextResponse.json({ success: true, highImpactThresholdPct });
+
+    return NextResponse.json({
+      success: true,
+      highImpactThresholdPct,
+      mediumImpactThresholdPct: mediumPct,
+      whatsappChannelEnabled: waEnabled,
+      whatsappChannelName: waName,
+      whatsappChannelUrl: waUrl,
+    });
   } catch (error) {
     console.error("Admin model setting update error:", error);
-    return NextResponse.json({ error: "Could not update impact threshold" }, { status: 500 });
+    return NextResponse.json({ error: "Could not update admin notification settings" }, { status: 500 });
   }
 }

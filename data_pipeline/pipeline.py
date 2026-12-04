@@ -358,6 +358,161 @@ def process_and_store():
     )
 
 
+def format_whatsapp_signal(article: dict) -> str:
+    direction = str(article.get("predicted_direction", "NEUTRAL")).upper()
+    arrow = "📈" if direction == "BULLISH" else ("📉" if direction == "BEARISH" else "⚖️")
+    est_pct = article.get("estimated_price_change_pct", "0.00%")
+    score_val = float(article.get("score", 0.85))
+    conf_pct = round(score_val * 100) if score_val <= 1.0 else round(score_val)
+    lines = [
+        f"*FinTrack BTC Intelligence* | 🚨 {article.get('impact', 'HIGH IMPACT')} SIGNAL",
+        "",
+        f"*News:* {article.get('title', 'Untitled')}",
+        f"*Source:* {article.get('source', 'FinTrack Wire')}",
+        f"*FinBERT Sentiment:* {str(article.get('sentiment', 'NEUTRAL')).upper()}",
+        f"*XGBoost 3h Prediction:* {arrow} {direction} ({est_pct})",
+        f"*Confidence:* {conf_pct}%",
+    ]
+    if article.get("price_at_news"):
+        lines.append(f"*BTC Price at News:* ${float(article['price_at_news']):,.2f}")
+    if article.get("link"):
+        lines.append(f"\nRead more: {article['link']}")
+    return "\n".join(lines)
+
+
+def dispatch_module6_notifications(db, processed_articles: list[dict], admin_config: dict):
+    """Module 6 Multi-Channel Dispatcher: creates prioritized user alerts & broadcasts WhatsApp Channel signals."""
+    if not processed_articles:
+        return
+
+    now_utc = datetime.now(timezone.utc)
+    wa_enabled = admin_config.get("whatsappChannelEnabled", True)
+    wa_auto = admin_config.get("whatsappAutoBroadcast", True)
+    wa_webhook = str(admin_config.get("whatsappWebhookUrl", "") or "").strip()
+    wa_channel_name = admin_config.get("whatsappChannelName", "FinTrack Official BTC Signals")
+    wa_channel_url = admin_config.get("whatsappChannelUrl", "")
+
+    # 1. Autonomous WhatsApp Official Channel Broadcast for HIGH IMPACT signals
+    if wa_enabled and wa_auto:
+        high_articles = [a for a in processed_articles if a.get("impact") == "HIGH IMPACT"]
+        for art in high_articles[:5]:
+            wa_msg = format_whatsapp_signal(art)
+            webhook_delivered = False
+            if wa_webhook.startswith(("http://", "https://")):
+                try:
+                    resp = requests.post(
+                        wa_webhook,
+                        json={
+                            "channel": "fintrack_official_btc",
+                            "text": wa_msg,
+                            "title": art.get("title", ""),
+                            "impactLevel": art.get("impact", "HIGH IMPACT"),
+                            "estimatedPriceChangePct": art.get("estimated_price_change_pct", ""),
+                            "timestamp": now_utc.isoformat(),
+                        },
+                        timeout=5,
+                    )
+                    webhook_delivered = resp.ok
+                except Exception as wa_err:
+                    print(f"WhatsApp webhook notice: {wa_err}")
+
+            try:
+                db["whatsapp_broadcasts"].insert_one({
+                    "title": art.get("title", "Untitled"),
+                    "message": wa_msg,
+                    "channelName": wa_channel_name,
+                    "channelUrl": wa_channel_url,
+                    "triggeredBy": "autonomous_pipeline",
+                    "webhookDelivered": webhook_delivered,
+                    "createdAt": now_utc,
+                })
+            except Exception as b_err:
+                print(f"WhatsApp broadcast log notice: {b_err}")
+
+    # 2. Per-User Prioritized Alert Creation & Direct Email Dispatch
+    try:
+        users = list(db["users"].find({"isActive": {"$ne": False}}, {
+            "_id": 1, "email": 1, "phone": 1, "phoneVerified": 1, "notificationPreferences": 1
+        }))
+        email_ready = bool(os.getenv("EMAIL_USER") and os.getenv("EMAIL_PASS"))
+        alerts_col = db["alertnotifications"]
+
+        for user in users:
+            prefs = user.get("notificationPreferences") or {}
+            impact_cfg = prefs.get("impactLevels") or {"high": True, "medium": True, "low": False}
+            channels_cfg = prefs.get("channels") or {"webPush": True, "email": True, "whatsapp": False}
+            min_conf = float(prefs.get("minConfidence", 70))
+            batch_mode = prefs.get("batchingMode", "immediate_high_batch_rest")
+            has_wa = bool(user.get("phone") and user.get("phoneVerified") and channels_cfg.get("whatsapp"))
+
+            immediate_emails = []
+            for art in processed_articles:
+                raw_score = float(art.get("score", 0.85))
+                conf_pct = round(raw_score * 100) if raw_score <= 1.0 else round(raw_score)
+                if conf_pct < min_conf:
+                    continue
+
+                imp = art.get("impact", "LOW IMPACT")
+                if imp == "HIGH IMPACT" and not impact_cfg.get("high", True):
+                    continue
+                if imp == "MEDIUM IMPACT" and not impact_cfg.get("medium", True):
+                    continue
+                if imp == "LOW IMPACT" and not impact_cfg.get("low", False):
+                    continue
+
+                is_batched = (
+                    batch_mode in ("hourly_digest", "daily_digest")
+                    or (batch_mode == "immediate_high_batch_rest" and imp != "HIGH IMPACT")
+                )
+                dispatched = []
+                if channels_cfg.get("webPush", True):
+                    dispatched.append("web_push")
+                if channels_cfg.get("email", True):
+                    dispatched.append("email")
+                if has_wa and imp == "HIGH IMPACT":
+                    dispatched.append("whatsapp")
+
+                alerts_col.insert_one({
+                    "userId": user["_id"],
+                    "articleId": str(art.get("_id", "")),
+                    "title": art.get("title", "Untitled"),
+                    "source": art.get("source", "FinTrack Wire"),
+                    "link": art.get("link", ""),
+                    "sentiment": str(art.get("sentiment", "NEUTRAL")).upper(),
+                    "confidence": conf_pct,
+                    "predictedDirection": str(art.get("predicted_direction", "NEUTRAL")).upper(),
+                    "estimatedPriceChangePct": art.get("estimated_price_change_pct", "0.00%"),
+                    "impactLevel": imp,
+                    "priority": "CRITICAL" if (imp == "HIGH IMPACT" and art.get("urgency")) else ("HIGH" if imp == "HIGH IMPACT" else "MEDIUM"),
+                    "topic": "Bitcoin" if "bitcoin" in str(art.get("title", "")).lower() else "Market",
+                    "channelsDispatched": dispatched,
+                    "deliveryMode": "batched" if is_batched else "immediate",
+                    "digestSent": not is_batched,
+                    "isRead": False,
+                    "isDismissed": False,
+                    "priceAtAlert": art.get("price_at_news"),
+                    "whatsappMessage": format_whatsapp_signal(art),
+                    "publishedAt": art.get("published_at") or now_utc,
+                    "createdAt": now_utc,
+                    "updatedAt": now_utc,
+                })
+
+                if not is_batched and channels_cfg.get("email", True):
+                    immediate_emails.append({
+                        "title": art.get("title", "Untitled"),
+                        "url": art.get("link", ""),
+                        "estimated_price_change_pct": art.get("estimated_price_change_pct", "0.00%"),
+                    })
+
+            if email_ready and immediate_emails and user.get("email"):
+                try:
+                    send_high_impact_digest(user["email"], immediate_emails)
+                except Exception:
+                    pass
+    except Exception as u_err:
+        print(f"User alert dispatch notice: {u_err}")
+
+
 def _process_and_store(collection):
     # Auto-prune articles older than 48 hours (2 days)
     prune_expired_news(collection)
@@ -393,9 +548,13 @@ def _process_and_store(collection):
         impact_threshold_pct = float(admin_config.get("highImpactThresholdPct", 2.0))
         if impact_threshold_pct < 0.25 or impact_threshold_pct > 15:
             impact_threshold_pct = 2.0
+        medium_threshold_pct = float(admin_config.get("mediumImpactThresholdPct", 0.5))
+        if medium_threshold_pct < 0.1 or medium_threshold_pct >= impact_threshold_pct:
+            medium_threshold_pct = 0.5
     except Exception as config_error:
         print(f"Admin model settings unavailable; using 2% impact threshold: {config_error}")
         impact_threshold_pct = 2.0
+        medium_threshold_pct = 0.5
 
     print(f"FE-2 Batch Inference: Processing {len(unprocessed_articles)} articles in batches of {DEFAULT_BATCH_SIZE}...")
 
@@ -408,6 +567,7 @@ def _process_and_store(collection):
         predict_market_impact = None
 
     high_impact_articles = []
+    inserted_articles_for_alerts = []
     for i in range(0, len(unprocessed_articles), DEFAULT_BATCH_SIZE):
         batch_articles = unprocessed_articles[i:i + DEFAULT_BATCH_SIZE]
         batch_texts = [a.get("content_cleaned") or a.get("title") or "" for a in batch_articles]
@@ -461,7 +621,12 @@ def _process_and_store(collection):
             # Apply the admin-configured predicted-move threshold to new article impact labels.
             try:
                 predicted_move_pct = abs(float(str(est_change).replace("%", "").replace("+", "")))
-                impact_level = "HIGH IMPACT" if predicted_move_pct >= impact_threshold_pct else "LOW IMPACT"
+                if predicted_move_pct >= impact_threshold_pct:
+                    impact_level = "HIGH IMPACT"
+                elif predicted_move_pct >= medium_threshold_pct:
+                    impact_level = "MEDIUM IMPACT"
+                else:
+                    impact_level = "LOW IMPACT"
             except (TypeError, ValueError):
                 pass
             if impact_level == "HIGH IMPACT" and admin_config.get("emailAlertsEnabled") is True:
@@ -489,8 +654,13 @@ def _process_and_store(collection):
             article["historical_pattern_similarity"] = pattern_sim
             article["direction_probabilities"] = dir_probs
 
-            collection.insert_one(article)
+            insert_res = collection.insert_one(article)
+            article["_id"] = insert_res.inserted_id
+            inserted_articles_for_alerts.append(article)
             new_inserts += 1
+
+    if inserted_articles_for_alerts:
+        dispatch_module6_notifications(collection.database, inserted_articles_for_alerts, admin_config)
 
     if new_inserts > 0:
         try:

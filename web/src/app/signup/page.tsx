@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import AuthLayout from "@/components/layout/AuthLayout";
-import { Eye, EyeOff, Mail, User, Lock, ShieldCheck, AlertCircle } from "lucide-react";
+import { Eye, EyeOff, Mail, User, Lock, ShieldCheck, AlertCircle, Phone } from "lucide-react";
 import PasswordStrengthIndicator from "@/components/auth/PasswordStrengthIndicator";
 import { signIn } from "next-auth/react";
 import { useState } from "react";
@@ -17,6 +17,7 @@ export default function SignUp() {
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [isPasswordStrong, setIsPasswordStrong] = useState(false);
@@ -26,6 +27,7 @@ export default function SignUp() {
   const [errors, setErrors] = useState<{
     name?: string;
     email?: string;
+    phone?: string;
     password?: string;
     confirmPassword?: string;
     terms?: string;
@@ -37,6 +39,7 @@ export default function SignUp() {
     const newErrors: {
       name?: string;
       email?: string;
+      phone?: string;
       password?: string;
       confirmPassword?: string;
       terms?: string;
@@ -91,6 +94,7 @@ export default function SignUp() {
         body: JSON.stringify({
           name,
           email,
+          phone: phone.trim(),
           password,
         }),
       });
@@ -192,6 +196,27 @@ export default function SignUp() {
                 <span>{errors.email}</span>
               </p>
             )}
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-medium text-foreground">WhatsApp Phone Number <span className="text-muted font-normal">(Optional)</span></label>
+              <span className="text-[10px] text-emerald-500 font-medium">Unlocks WhatsApp Channel</span>
+            </div>
+            <div className="relative">
+              <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
+              <input
+                type="tel"
+                value={phone}
+                onChange={(e) => {
+                  setPhone(e.target.value);
+                  if (errors.phone) setErrors((prev) => ({ ...prev, phone: undefined }));
+                }}
+                placeholder="+92 300 1234567 (optional)"
+                className="w-full bg-background border border-card-border focus:border-primary rounded-lg py-2.5 pl-10 pr-4 text-sm focus:outline-none transition-colors"
+              />
+            </div>
+            <p className="text-[10px] text-muted">Must be an active WhatsApp number to join FinTrack&apos;s official BTC predictions channel.</p>
           </div>
 
           <div className="space-y-1.5">

@@ -5,6 +5,7 @@ import connectToDatabase from '@/lib/mongoose';
 import User from '@/models/User';
 import ActivityLog from '@/models/ActivityLog';
 import { uploadToCloudinary } from '@/lib/cloudinary';
+import { validateWhatsAppPhone } from '@/lib/phone-validation';
 import { headers } from 'next/headers';
 
 export async function POST(req: Request) {
@@ -22,7 +23,25 @@ export async function POST(req: Request) {
 
     const updateData: any = {};
     if (name !== undefined) updateData.name = name;
-    if (phone !== undefined) updateData.phone = phone;
+    if (phone !== undefined) {
+      const trimmedPhone = String(phone).trim();
+      if (trimmedPhone === "") {
+        updateData.phone = "";
+        updateData.phoneVerified = false;
+        updateData.whatsappOptIn = false;
+        updateData["notificationPreferences.channels.whatsapp"] = false;
+      } else {
+        const validation = await validateWhatsAppPhone(trimmedPhone);
+        if (!validation.valid) {
+          return NextResponse.json(
+            { error: validation.reason || 'Enter a legitimate WhatsApp phone number (e.g. +923001234567)' },
+            { status: 400 }
+          );
+        }
+        updateData.phone = validation.formattedPhone;
+        updateData.phoneVerified = true;
+      }
+    }
     if (company !== undefined) updateData.company = company;
     if (position !== undefined) updateData.position = position;
     
@@ -62,6 +81,8 @@ export async function POST(req: Request) {
       user: {
         name: user.name,
         phone: user.phone,
+        phoneVerified: Boolean(user.phoneVerified),
+        whatsappOptIn: Boolean(user.whatsappOptIn),
         company: user.company,
         position: user.position,
         profilePicture: user.profilePicture

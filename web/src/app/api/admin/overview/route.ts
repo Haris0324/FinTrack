@@ -9,7 +9,21 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 type SourceConfig = { name: string; url: string; enabled: boolean };
-type AdminConfig = { _id: string; sources?: SourceConfig[]; watchKeywords?: string[]; highImpactThresholdPct?: number; emailAlertsEnabled?: boolean; alertEmail?: string };
+type AdminConfig = {
+  _id: string;
+  sources?: SourceConfig[];
+  watchKeywords?: string[];
+  highImpactThresholdPct?: number;
+  mediumImpactThresholdPct?: number;
+  emailAlertsEnabled?: boolean;
+  alertEmail?: string;
+  whatsappChannelEnabled?: boolean;
+  whatsappChannelName?: string;
+  whatsappChannelUrl?: string;
+  whatsappWebhookUrl?: string;
+  whatsappAutoBroadcast?: boolean;
+  batchDigestIntervalMins?: number;
+};
 type ModelMetadata = {
   version?: string; direction_accuracy?: number; impact_accuracy?: number;
   n_train_samples?: number; n_features?: number; direction_threshold?: number;
@@ -42,7 +56,7 @@ export async function GET() {
     const config = await configCollection.findOne({ _id: "configuration" });
     const sources = Array.isArray(config?.sources) ? config.sources : DEFAULT_SOURCES;
     const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
-    const [totalArticles, articles24h, highImpact, latestArticle, sourceCounts, users, logs, pipeline, hourlyRaw] = await Promise.all([
+    const [totalArticles, articles24h, highImpact, latestArticle, sourceCounts, users, logs, pipeline, hourlyRaw, whatsappBroadcasts, verifiedWhatsappUsers] = await Promise.all([
       news.countDocuments(),
       news.countDocuments({ $or: [{ scraped_at: { $gte: since } }, { createdAt: { $gte: since } }] }),
       news.countDocuments({ impact: "HIGH IMPACT" }),
@@ -67,7 +81,9 @@ export async function GET() {
         },
         { $sort: { _id: 1 } }
       ]).toArray(),
-    ]) as [number, number, number, { scraped_at?: Date; createdAt?: Date } | null, { _id?: unknown; count: number }[], number, { _id: mongoose.Types.ObjectId; action: string; status: string; type: string; createdAt: Date; ip?: string }[], PipelineRuntime | null, { _id: string; count: number; highImpact: number }[]];
+      db.collection("whatsapp_broadcasts").find({}).sort({ createdAt: -1 }).limit(8).toArray(),
+      db.collection("users").countDocuments({ phoneVerified: true }),
+    ]) as unknown as [number, number, number, { scraped_at?: Date; createdAt?: Date } | null, { _id?: unknown; count: number }[], number, { _id: mongoose.Types.ObjectId; action: string; status: string; type: string; createdAt: Date; ip?: string }[], PipelineRuntime | null, { _id: string; count: number; highImpact: number }[], Record<string, unknown>[], number];
     
     const enrichedSources = sources.map(source => ({
       ...source,
@@ -124,9 +140,18 @@ export async function GET() {
       keywords: Array.isArray(config?.watchKeywords) ? config.watchKeywords : [],
       settings: {
         highImpactThresholdPct: typeof config?.highImpactThresholdPct === "number" ? config.highImpactThresholdPct : 2.0,
+        mediumImpactThresholdPct: typeof config?.mediumImpactThresholdPct === "number" ? config.mediumImpactThresholdPct : 0.5,
         emailAlertsEnabled: config?.emailAlertsEnabled === true,
         alertEmail: config?.alertEmail || session?.user?.email || "",
+        whatsappChannelEnabled: config?.whatsappChannelEnabled ?? true,
+        whatsappChannelName: config?.whatsappChannelName || "FinTrack Official BTC Signals",
+        whatsappChannelUrl: config?.whatsappChannelUrl || process.env.NEXT_PUBLIC_WHATSAPP_CHANNEL_URL || "https://whatsapp.com/channel/0029VbFinTrackSignals",
+        whatsappWebhookUrl: config?.whatsappWebhookUrl || "",
+        whatsappAutoBroadcast: config?.whatsappAutoBroadcast ?? true,
+        batchDigestIntervalMins: typeof config?.batchDigestIntervalMins === "number" ? config.batchDigestIntervalMins : 60,
       },
+      whatsappBroadcasts: whatsappBroadcasts.map(b => ({ ...b, _id: String(b._id) })),
+      verifiedWhatsappUsers,
       logs,
       model: model ? {
         version: model.version || "Unknown",

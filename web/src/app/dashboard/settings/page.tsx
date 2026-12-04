@@ -2,8 +2,16 @@
 
 import { useState, useEffect, useRef } from "react";
 import DashboardLayout from "@/components/layout/DashboardLayout";
-import { User, Lock, Bell, Activity, Camera, LogOut, ShieldAlert, Monitor, Smartphone, AlertTriangle, Loader2, Palette, Sun, Moon, Check } from "lucide-react";
+import { User, Lock, Bell, Activity, Camera, LogOut, ShieldAlert, Monitor, Smartphone, AlertTriangle, Loader2, Palette, Sun, Moon, Check, CheckCircle2 } from "lucide-react";
 import PasswordStrengthIndicator from "@/components/auth/PasswordStrengthIndicator";
+import WhatsAppChannelCard from "@/components/notifications/WhatsAppChannelCard";
+import {
+  ALL_MONITORED_TOPICS,
+  BatchingMode,
+  DEFAULT_NOTIFICATION_PREFERENCES,
+  NotificationPreferences,
+} from "@/lib/notifications";
+import { requestAndSyncWebPushPermission } from "@/lib/web-push-client";
 import { signOut, useSession } from "next-auth/react";
 import toast from "react-hot-toast";
 import { motion } from "framer-motion";
@@ -40,9 +48,30 @@ export default function SettingsPage() {
   const [activitiesLimit, setActivitiesLimit] = useState(5);
   const [loadingActivities, setLoadingActivities] = useState(false);
 
+  // Notification Preferences & WhatsApp Channel State (Module 6)
+  const [notifPrefs, setNotifPrefs] = useState<NotificationPreferences>(DEFAULT_NOTIFICATION_PREFERENCES);
+  const [savingNotifs, setSavingNotifs] = useState(false);
+  const [waChannelInfo, setWaChannelInfo] = useState({
+    enabled: true,
+    name: "FinTrack Official BTC Signals",
+    url: "https://whatsapp.com/channel/0029VbFinTrackSignals",
+  });
+
   useEffect(() => {
     fetchProfileData();
+    fetchNotificationPrefs();
   }, []);
+
+  const fetchNotificationPrefs = async () => {
+    try {
+      const res = await fetch('/api/notifications/preferences', { cache: 'no-store' });
+      const data = await res.json();
+      if (data.success) {
+        setNotifPrefs(data.preferences);
+        if (data.whatsappChannel) setWaChannelInfo(data.whatsappChannel);
+      }
+    } catch {}
+  };
 
   useEffect(() => {
     if (activeTab === 'activity' || activeTab === 'security') {
@@ -104,11 +133,16 @@ export default function SettingsPage() {
           position: profile.position,
         }),
       });
+      const data = await res.json();
       if (res.ok) {
+        if (data.user) {
+          setProfile((prev: any) => ({ ...prev, ...data.user }));
+        }
         toast.success('Profile updated successfully');
+        await fetchNotificationPrefs();
         await updateSession(); // Refresh name/image in header/sidebar
       } else {
-        toast.error('Failed to update profile');
+        toast.error(data.error || 'Failed to update profile');
       }
     } catch (e) {
       toast.error('An error occurred');
@@ -545,8 +579,19 @@ export default function SettingsPage() {
                   <input type="email" value={profile?.email || ''} disabled className="w-full bg-background border border-card-border rounded-lg px-4 py-2 text-sm text-foreground opacity-50 cursor-not-allowed transition-colors" />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-muted mb-2">Phone Number</label>
-                  <input type="tel" value={profile?.phone || ''} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} placeholder="+92 1234567890" className="w-full bg-background border border-card-border rounded-lg px-4 py-2 text-sm text-foreground focus:outline-none focus:border-primary transition-colors" />
+                  <div className="flex items-center justify-between mb-2">
+                    <label className="block text-xs font-medium text-muted">Phone Number (WhatsApp)</label>
+                    {profile?.phoneVerified ? (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-success">
+                        <CheckCircle2 className="w-3 h-3" /> WhatsApp Verified
+                      </span>
+                    ) : (
+                      <span className="text-[10px] text-amber-500 font-medium">
+                        Required for WhatsApp Channel
+                      </span>
+                    )}
+                  </div>
+                  <input type="tel" value={profile?.phone || ''} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} placeholder="+92 300 1234567" className="w-full bg-background border border-card-border rounded-lg px-4 py-2 text-sm text-foreground focus:outline-none focus:border-primary transition-colors" />
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-muted mb-2">Company</label>
@@ -665,37 +710,225 @@ export default function SettingsPage() {
           </div>
         );
       case "notifications":
+        const saveNotifPreferences = async () => {
+          setSavingNotifs(true);
+          try {
+            const res = await fetch('/api/notifications/preferences', {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ preferences: notifPrefs }),
+            });
+            const data = await res.json();
+            if (!res.ok) {
+              toast.error(data.error || 'Failed to save preferences');
+              return;
+            }
+            setNotifPrefs(data.preferences);
+            toast.success('Notification preferences saved!');
+          } catch {
+            toast.error('Failed to save notification preferences');
+          } finally {
+            setSavingNotifs(false);
+          }
+        };
+
+        const resetNotifPreferences = async () => {
+          setSavingNotifs(true);
+          try {
+            const res = await fetch('/api/notifications/preferences', {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: 'reset' }),
+            });
+            const data = await res.json();
+            if (res.ok) {
+              setNotifPrefs(data.preferences);
+              toast.success('Preferences reset to defaults');
+            }
+          } catch {
+            toast.error('Failed to reset preferences');
+          } finally {
+            setSavingNotifs(false);
+          }
+        };
+
+        const togglePushInSettings = async (checked: boolean) => {
+          if (checked) {
+            const perm = await requestAndSyncWebPushPermission();
+            if (perm.granted) {
+              setNotifPrefs(p => ({ ...p, channels: { ...p.channels, webPush: true } }));
+              toast.success('Browser Web Push enabled!');
+            } else {
+              setNotifPrefs(p => ({ ...p, channels: { ...p.channels, webPush: false } }));
+              toast.error('Please allow browser notifications to enable Web Push');
+            }
+          } else {
+            setNotifPrefs(p => ({ ...p, channels: { ...p.channels, webPush: false } }));
+          }
+        };
+
         return (
           <div className="flex flex-col gap-6 animate-in fade-in duration-300">
             <div className="p-6 rounded-xl bg-card border border-card-border">
               <h3 className="text-lg font-bold text-foreground mb-1">Notification Preferences</h3>
-              <p className="text-sm text-muted mb-8">Manage how you receive notifications from Fintrack</p>
+              <p className="text-sm text-muted mb-6">Customize your real-time alert channels, WhatsApp Channel access, monitored topics, and batching frequency</p>
 
-              <div className="space-y-4 mb-8">
+              {/* WhatsApp Official Channel Card (Phone-Gated) */}
+              <div className="mb-6">
+                <WhatsAppChannelCard
+                  phone={profile?.phone || ""}
+                  phoneVerified={Boolean(profile?.phoneVerified)}
+                  whatsappOptIn={Boolean(profile?.whatsappOptIn)}
+                  channelEnabled={waChannelInfo.enabled}
+                  channelName={waChannelInfo.name}
+                  channelUrl={waChannelInfo.url}
+                  isEnabledInPrefs={notifPrefs.channels.whatsapp}
+                  onToggleChannelPref={(val) =>
+                    setNotifPrefs(p => ({ ...p, channels: { ...p.channels, whatsapp: val } }))
+                  }
+                  onVerified={(newPhone) => {
+                    setProfile((prev: any) => ({ ...prev, phone: newPhone, phoneVerified: true }));
+                    setNotifPrefs(p => ({ ...p, channels: { ...p.channels, whatsapp: true } }));
+                  }}
+                  onSubscribed={() => {
+                    setProfile((prev: any) => ({ ...prev, whatsappOptIn: true }));
+                    setNotifPrefs(p => ({ ...p, channels: { ...p.channels, whatsapp: true } }));
+                  }}
+                />
+              </div>
+
+              {/* Channel & Digest Toggles */}
+              <div className="space-y-4 mb-6">
                 {[
-                  { title: "Email Alerts", desc: "Receive high-impact news alerts via email", checked: true },
-                  { title: "Push Notifications", desc: "Browser push notifications for urgent alerts", checked: true },
-                  { title: "Weekly Report", desc: "Summary of market sentiment and predictions", checked: true },
-                  { title: "Price Alerts", desc: "Notifications for significant price movements", checked: true },
-                  { title: "News Digest", desc: "Daily digest of top crypto news", checked: false },
-                  { title: "System Updates", desc: "Updates about new features and improvements", checked: true },
-                ].map((item, i) => (
-                  <div key={i} className="flex items-center justify-between p-4 rounded-lg border border-card-border hover:bg-card-border/30 transition-colors">
+                  {
+                    key: "email" as const,
+                    title: "Email Alerts",
+                    desc: "Receive high-impact news and XGBoost predictions via email",
+                    checked: notifPrefs.channels.email,
+                    onChange: (val: boolean) => setNotifPrefs(p => ({ ...p, channels: { ...p.channels, email: val } })),
+                  },
+                  {
+                    key: "webPush" as const,
+                    title: "Push Notifications",
+                    desc: "Browser push notifications for urgent alerts",
+                    checked: notifPrefs.channels.webPush,
+                    onChange: (val: boolean) => void togglePushInSettings(val),
+                  },
+                  {
+                    key: "weeklyReport" as const,
+                    title: "Weekly Report",
+                    desc: "Summary of market sentiment and predictions",
+                    checked: notifPrefs.channels.weeklyReport,
+                    onChange: (val: boolean) => setNotifPrefs(p => ({ ...p, channels: { ...p.channels, weeklyReport: val } })),
+                  },
+                  {
+                    key: "priceAlerts" as const,
+                    title: "Price Alerts",
+                    desc: "Notifications for significant Bitcoin price movements",
+                    checked: notifPrefs.channels.priceAlerts,
+                    onChange: (val: boolean) => setNotifPrefs(p => ({ ...p, channels: { ...p.channels, priceAlerts: val } })),
+                  },
+                  {
+                    key: "newsDigest" as const,
+                    title: "News Digest",
+                    desc: "Batched digest of medium & low impact crypto news",
+                    checked: notifPrefs.channels.newsDigest,
+                    onChange: (val: boolean) => setNotifPrefs(p => ({ ...p, channels: { ...p.channels, newsDigest: val } })),
+                  },
+                  {
+                    key: "systemUpdates" as const,
+                    title: "System Updates",
+                    desc: "Updates about model accuracy & pipeline health",
+                    checked: notifPrefs.channels.systemUpdates,
+                    onChange: (val: boolean) => setNotifPrefs(p => ({ ...p, channels: { ...p.channels, systemUpdates: val } })),
+                  },
+                ].map((item) => (
+                  <div key={item.key} className="flex items-center justify-between p-4 rounded-lg border border-card-border hover:bg-card-border/30 transition-colors">
                     <div>
                       <h4 className="text-sm font-semibold text-foreground mb-1">{item.title}</h4>
                       <p className="text-xs text-muted">{item.desc}</p>
                     </div>
                     <label className="relative inline-flex items-center cursor-pointer">
-                      <input type="checkbox" className="sr-only peer" defaultChecked={item.checked} />
+                      <input
+                        type="checkbox"
+                        className="sr-only peer"
+                        checked={item.checked}
+                        onChange={(e) => item.onChange(e.target.checked)}
+                      />
                       <div className="w-9 h-5 bg-card-border peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-primary"></div>
                     </label>
                   </div>
                 ))}
               </div>
 
-              <div className="flex justify-end border-t border-card-border pt-6">
-                <button className="px-5 py-2 bg-primary text-white text-sm font-medium rounded-lg hover:bg-primary-hover transition-colors">
-                  Save Preferences
+              {/* Prioritization, Batching & Monitored Topics */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8 p-4 rounded-xl border border-card-border bg-background/40">
+                <div>
+                  <label className="block text-xs font-bold text-foreground mb-2">
+                    Alert Prioritization & Batching
+                  </label>
+                  <select
+                    value={notifPrefs.batchingMode}
+                    onChange={(e) => setNotifPrefs(p => ({ ...p, batchingMode: e.target.value as BatchingMode }))}
+                    className="w-full bg-card border border-card-border rounded-lg px-3 py-2 text-xs text-foreground focus:outline-none focus:border-primary cursor-pointer"
+                  >
+                    <option value="immediate_high_batch_rest">Immediate High Impact + Batch Medium/Low</option>
+                    <option value="all_immediate">All Immediate</option>
+                    <option value="hourly_digest">Hourly Digest</option>
+                    <option value="daily_digest">Daily Digest</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-foreground mb-2">
+                    Monitored Topics
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {ALL_MONITORED_TOPICS.map(topic => {
+                      const active = notifPrefs.monitoredTopics.includes(topic);
+                      return (
+                        <button
+                          key={topic}
+                          type="button"
+                          onClick={() =>
+                            setNotifPrefs(p => {
+                              const exists = p.monitoredTopics.includes(topic);
+                              const next = exists
+                                ? p.monitoredTopics.filter(t => t !== topic)
+                                : [...p.monitoredTopics, topic];
+                              return { ...p, monitoredTopics: next.length > 0 ? next : [topic] };
+                            })
+                          }
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer transition-colors ${
+                            active
+                              ? "bg-primary/15 border-primary text-primary"
+                              : "bg-card border-card-border text-muted hover:text-foreground"
+                          }`}
+                        >
+                          {topic}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 border-t border-card-border pt-6">
+                <button
+                  type="button"
+                  disabled={savingNotifs}
+                  onClick={() => void resetNotifPreferences()}
+                  className="px-4 py-2 text-xs font-semibold text-muted hover:text-foreground transition-colors cursor-pointer"
+                >
+                  Reset to Default
+                </button>
+                <button
+                  type="button"
+                  disabled={savingNotifs}
+                  onClick={() => void saveNotifPreferences()}
+                  className="px-5 py-2 bg-primary text-white text-sm font-medium rounded-lg hover:bg-primary-hover transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {savingNotifs ? 'Saving...' : 'Save Preferences'}
                 </button>
               </div>
             </div>

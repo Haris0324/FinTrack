@@ -1,173 +1,994 @@
 "use client";
 
 import DashboardLayout from "@/components/layout/DashboardLayout";
-import { BellRing, Target, Activity, Clock, Settings2, Bell, AlertTriangle, ShieldAlert, TrendingUp, ChevronRight, X } from "lucide-react";
-import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
-import { useState, useMemo } from "react";
+import {
+  BellRing,
+  Target,
+  Clock,
+  Settings2,
+  Bell,
+  AlertTriangle,
+  ShieldAlert,
+  TrendingUp,
+  TrendingDown,
+  X,
+  Check,
+  CheckCheck,
+  Loader2,
+  Send,
+  Layers,
+  ExternalLink,
+  Mail,
+  RotateCcw,
+  Sparkles,
+  Moon,
+} from "lucide-react";
+import {
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+} from "recharts";
+import { useState, useMemo, useEffect, useCallback } from "react";
 import { useTheme } from "@/components/providers/ThemeProvider";
+import toast from "react-hot-toast";
+import WhatsAppChannelCard from "@/components/notifications/WhatsAppChannelCard";
+import {
+  ALL_MONITORED_TOPICS,
+  BatchingMode,
+  DEFAULT_NOTIFICATION_PREFERENCES,
+  NotificationPreferences,
+} from "@/lib/notifications";
+import {
+  requestAndSyncWebPushPermission,
+  showBrowserAlertNotification,
+} from "@/lib/web-push-client";
 
-const predictionData = {
-  "24h": [
-    { time: 'Now', price: 44280 },
-    { time: '1h', price: 44350 },
-    { time: '4h', price: 44520 },
-    { time: '12h', price: 44800 },
-    { time: '24h', price: 45200 },
-  ],
-  "48h": [
-    { time: 'Now', price: 44280 },
-    { time: '4h', price: 44520 },
-    { time: '12h', price: 44800 },
-    { time: '24h', price: 45200 },
-    { time: '48h', price: 45800 },
-  ],
-  "7d": [
-    { time: 'Now', price: 44280 },
-    { time: '12h', price: 44800 },
-    { time: '24h', price: 45200 },
-    { time: '48h', price: 45800 },
-    { time: '7d', price: 47000 },
-  ]
-};
-
-const activeAlertsData = [
-  {
-    id: 1,
-    type: "HIGH IMPACT",
-    time: "2 min ago",
-    title: "Federal Reserve Signals Rate Cuts - High Impact Detected",
-    prediction: "+2.5% in 24h",
-    confidence: "87%",
-    status: "active"
-  },
-  {
-    id: 2,
-    type: "HIGH IMPACT",
-    time: "15 min ago",
-    title: "Major Institutional Bitcoin Accumulation Detected",
-    prediction: "+1.8% in 24h",
-    confidence: "82%",
-    status: "active"
-  },
-  {
-    id: 3,
-    type: "MEDIUM IMPACT",
-    time: "1 hour ago",
-    title: "SEC Approves New Crypto ETF Framework",
-    prediction: "+1.2% in 24h",
-    confidence: "78%",
-    status: "active"
-  },
-  {
-    id: 4,
-    type: "MEDIUM IMPACT",
-    time: "2 hours ago",
-    title: "Tether Reserves Audit Concerns Emerge",
-    prediction: "-0.8% in 12h",
-    confidence: "65%",
-    status: "active"
-  }
-];
+interface AlertItem {
+  _id: string;
+  articleId?: string;
+  title: string;
+  source: string;
+  link?: string;
+  sentiment: string;
+  confidence: number;
+  predictedDirection: string;
+  estimatedPriceChangePct: string;
+  impactLevel: "HIGH IMPACT" | "MEDIUM IMPACT" | "LOW IMPACT";
+  priority: "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
+  topic: string;
+  channelsDispatched: string[];
+  deliveryMode: "immediate" | "batched" | "quiet_queued";
+  digestSent: boolean;
+  isRead: boolean;
+  isDismissed: boolean;
+  priceAtAlert?: number | null;
+  historicalSimilarity?: string;
+  whatsappMessage?: string;
+  publishedAt: string;
+}
 
 export default function PredictionsAlerts() {
   const { isDark } = useTheme();
+  const [loading, setLoading] = useState(true);
+  const [savingPrefs, setSavingPrefs] = useState(false);
+  const [flushingDigest, setFlushingDigest] = useState(false);
+  const [testingEmail, setTestingEmail] = useState(false);
+  const [testingPush, setTestingPush] = useState(false);
+
   const [showConfig, setShowConfig] = useState(false);
   const [timeframe, setTimeframe] = useState<"24h" | "48h" | "7d">("24h");
-  const [confidence, setConfidence] = useState(70);
-  const [alerts, setAlerts] = useState(activeAlertsData);
+  const [alertFilter, setAlertFilter] = useState<
+    "ALL" | "HIGH IMPACT" | "MEDIUM IMPACT" | "BATCHED"
+  >("ALL");
 
-  const dismissAlert = (id: number) => {
-    setAlerts(alerts.filter(a => a.id !== id));
+  const [alerts, setAlerts] = useState<AlertItem[]>([]);
+  const [selectedAlert, setSelectedAlert] = useState<AlertItem | null>(null);
+  const [stats, setStats] = useState<any>({
+    liveBtcPrice: 84500,
+    prediction24hPct: "+1.45%",
+    targetPrice24h: 85725,
+    targetPrice48h: 86200,
+    targetPrice7d: 87100,
+    avgConfidence: 84,
+    activeAlertsCount: 0,
+    highImpactActiveCount: 0,
+    unreadCount: 0,
+    batchedQueueCount: 0,
+    avgResponseSec: "2.1s",
+    overallSentiment: "Bullish",
+  });
+  const [categoryImpacts, setCategoryImpacts] = useState<any[]>([]);
+  const [predictionSeries, setPredictionSeries] = useState<any>({
+    "24h": [],
+    "48h": [],
+    "7d": [],
+  });
+  const [prefs, setPrefs] = useState<NotificationPreferences>(
+    DEFAULT_NOTIFICATION_PREFERENCES
+  );
+  const [whatsappStatus, setWhatsappStatus] = useState({
+    phone: "",
+    phoneVerified: false,
+    whatsappOptIn: false,
+    channelEnabled: true,
+    channelName: "FinTrack Official BTC Signals",
+    channelUrl: "https://whatsapp.com/channel/0029VbFinTrackSignals",
+  });
+
+  const loadAlertsData = useCallback(async () => {
+    try {
+      const res = await fetch("/api/alerts?limit=40", { cache: "no-store" });
+      if (!res.ok) throw new Error("Failed to load alerts");
+      const data = await res.json();
+      if (data.success) {
+        setAlerts(data.alerts || []);
+        if (data.stats) setStats(data.stats);
+        if (data.categoryImpacts) setCategoryImpacts(data.categoryImpacts);
+        if (data.predictionSeries) setPredictionSeries(data.predictionSeries);
+        if (data.preferences) setPrefs(data.preferences);
+        if (data.whatsappStatus) setWhatsappStatus(data.whatsappStatus);
+      }
+    } catch (err) {
+      console.error(err);
+      toast.error("Could not load real-time alerts");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAlertsData();
+  }, [loadAlertsData]);
+
+  const dismissAlert = async (alertId: string) => {
+    setAlerts((prev) => prev.filter((a) => a._id !== alertId));
+    if (selectedAlert?._id === alertId) setSelectedAlert(null);
+    try {
+      const res = await fetch("/api/alerts", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "dismiss", alertId }),
+      });
+      if (res.ok) {
+        toast.success("Alert dismissed");
+        void loadAlertsData();
+      }
+    } catch {
+      toast.error("Failed to dismiss alert");
+    }
   };
 
-  const chartData = useMemo(() => predictionData[timeframe], [timeframe]);
+  const markAlertRead = async (alertId: string) => {
+    setAlerts((prev) =>
+      prev.map((a) => (a._id === alertId ? { ...a, isRead: true } : a))
+    );
+    try {
+      await fetch("/api/alerts", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "markRead", alertId }),
+      });
+    } catch {}
+  };
+
+  const markAllRead = async () => {
+    setAlerts((prev) => prev.map((a) => ({ ...a, isRead: true })));
+    try {
+      await fetch("/api/alerts", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "markAllRead" }),
+      });
+      toast.success("All alerts marked as read");
+      void loadAlertsData();
+    } catch {
+      toast.error("Failed to update alerts");
+    }
+  };
+
+  const restoreDismissed = async () => {
+    try {
+      const res = await fetch("/api/alerts", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "restoreAll" }),
+      });
+      if (res.ok) {
+        toast.success("Restored dismissed alerts");
+        void loadAlertsData();
+      }
+    } catch {
+      toast.error("Failed to restore alerts");
+    }
+  };
+
+  const handleSavePreferences = async () => {
+    setSavingPrefs(true);
+    try {
+      const res = await fetch("/api/notifications/preferences", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ preferences: prefs }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error || "Failed to save alert settings");
+        return;
+      }
+      setPrefs(data.preferences);
+      toast.success("Alert preferences saved to profile!");
+      setShowConfig(false);
+      void loadAlertsData();
+    } catch {
+      toast.error("Could not save settings");
+    } finally {
+      setSavingPrefs(false);
+    }
+  };
+
+  const handleResetDefaults = async () => {
+    setSavingPrefs(true);
+    try {
+      const res = await fetch("/api/notifications/preferences", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "reset" }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setPrefs(data.preferences);
+        toast.success("Reset alert preferences to default");
+        void loadAlertsData();
+      }
+    } catch {
+      toast.error("Failed to reset preferences");
+    } finally {
+      setSavingPrefs(false);
+    }
+  };
+
+  const handleEnableWebPush = async (nextVal: boolean) => {
+    if (nextVal) {
+      const result = await requestAndSyncWebPushPermission();
+      if (result.granted) {
+        setPrefs((p) => ({ ...p, channels: { ...p.channels, webPush: true } }));
+        toast.success("Browser Web Push notifications enabled!");
+      } else {
+        setPrefs((p) => ({ ...p, channels: { ...p.channels, webPush: false } }));
+        toast.error("Browser notification permission denied or blocked");
+      }
+    } else {
+      setPrefs((p) => ({ ...p, channels: { ...p.channels, webPush: false } }));
+      await fetch("/api/notifications/push/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ permission: "denied" }),
+      });
+    }
+  };
+
+  const handleTestWebPush = async () => {
+    setTestingPush(true);
+    try {
+      const perm = await requestAndSyncWebPushPermission();
+      if (!perm.granted) {
+        toast.error("Please allow notifications in your browser address bar");
+        return;
+      }
+      const shown = await showBrowserAlertNotification({
+        title: "FinTrack High-Impact BTC Alert",
+        body: `Bitcoin Institutional Signal detected (${stats.prediction24hPct} projected move, ${stats.avgConfidence}% confidence).`,
+        url: "/dashboard/alerts",
+      });
+      if (shown) {
+        toast.success("Native browser push notification triggered!");
+      } else {
+        toast.error("Browser notification API unavailable in this environment");
+      }
+    } finally {
+      setTestingPush(false);
+    }
+  };
+
+  const handleTestEmail = async () => {
+    setTestingEmail(true);
+    try {
+      const res = await fetch("/api/alerts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "send_test", channel: "email" }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        toast.success(data.message || "Test email dispatched!");
+      } else {
+        toast.error(data.error || "Could not send test email");
+      }
+    } catch {
+      toast.error("Failed to send test email");
+    } finally {
+      setTestingEmail(false);
+    }
+  };
+
+  const handleFlushDigest = async () => {
+    setFlushingDigest(true);
+    try {
+      const res = await fetch("/api/alerts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "trigger_digest" }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        toast.success(data.message || "Batched digest processed!");
+        void loadAlertsData();
+      } else {
+        toast.error(data.error || "Failed to process digest");
+      }
+    } catch {
+      toast.error("Error triggering batch digest");
+    } finally {
+      setFlushingDigest(false);
+    }
+  };
+
+  const toggleTopic = (topic: string) => {
+    setPrefs((prev) => {
+      const exists = prev.monitoredTopics.includes(topic);
+      const nextTopics = exists
+        ? prev.monitoredTopics.filter((t) => t !== topic)
+        : [...prev.monitoredTopics, topic];
+      return {
+        ...prev,
+        monitoredTopics: nextTopics.length > 0 ? nextTopics : [topic],
+      };
+    });
+  };
+
+  const filteredAlerts = useMemo(() => {
+    return alerts.filter((a) => {
+      if (alertFilter === "HIGH IMPACT") return a.impactLevel === "HIGH IMPACT";
+      if (alertFilter === "MEDIUM IMPACT") return a.impactLevel === "MEDIUM IMPACT";
+      if (alertFilter === "BATCHED") return a.deliveryMode === "batched";
+      return true;
+    });
+  }, [alerts, alertFilter]);
+
+  const chartData = useMemo(
+    () => predictionSeries[timeframe] || [],
+    [predictionSeries, timeframe]
+  );
+
+  const selectedTargetPrice =
+    timeframe === "24h"
+      ? stats.targetPrice24h
+      : timeframe === "48h"
+      ? stats.targetPrice48h
+      : stats.targetPrice7d;
+
+  const formatTimeAgo = (iso?: string) => {
+    if (!iso) return "Just now";
+    const diffMs = Date.now() - new Date(iso).getTime();
+    const mins = Math.max(0, Math.floor(diffMs / 60000));
+    if (mins < 60) return `${mins} min ago`;
+    const hours = Math.floor(mins / 60);
+    if (hours < 24) return `${hours}h ${mins % 60}m ago`;
+    return `${Math.floor(hours / 24)}d ago`;
+  };
+
+  const isNegativePred = String(stats.prediction24hPct || "").startsWith("-");
 
   return (
     <DashboardLayout>
       <div className="flex flex-col gap-6 max-w-[1600px] mx-auto">
-        
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h2 className="text-xl font-bold text-foreground mb-0.5"><span className="text-gradient">Predictions & Alerts</span></h2>
-            <p className="text-xs text-muted">ML-powered impact predictions and intelligent alerts</p>
+            <h2 className="text-xl font-bold text-foreground mb-0.5">
+              <span className="text-gradient">Predictions & Alerts</span>
+            </h2>
+            <p className="text-xs text-muted">
+              Real-time prioritized alerts across Web Push, Email & Official WhatsApp Channel
+            </p>
           </div>
-          <button 
-            onClick={() => setShowConfig(!showConfig)}
-            className="flex items-center gap-2 px-4 py-2 bg-orange-500 text-white text-xs font-bold rounded-xl hover:bg-orange-600 transition-colors shadow-lg shadow-orange-500/20"
-          >
-            <Settings2 className="w-4 h-4" />
-            Configure Alerts
-          </button>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {stats.batchedQueueCount > 0 && (
+              <button
+                type="button"
+                disabled={flushingDigest}
+                onClick={handleFlushDigest}
+                className="flex items-center gap-1.5 px-3.5 py-2 bg-card border border-card-border text-foreground text-xs font-semibold rounded-xl hover:bg-card-border/60 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {flushingDigest ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />
+                ) : (
+                  <Layers className="w-3.5 h-3.5 text-primary" />
+                )}
+                <span>Flush Digest ({stats.batchedQueueCount})</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowConfig(!showConfig)}
+              className="flex items-center gap-2 px-4 py-2 bg-orange-500 text-white text-xs font-bold rounded-xl hover:bg-orange-600 transition-colors shadow-lg shadow-orange-500/20 cursor-pointer"
+            >
+              <Settings2 className="w-4 h-4" />
+              <span>{showConfig ? "Close Settings" : "Configure Alerts"}</span>
+            </button>
+          </div>
         </div>
 
-        {/* Top Stats Cards */}
+        {/* Top Stats Cards (Live Database Driven) */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="p-4 rounded-xl bg-card border border-card-border group hover:border-success/30 transition-colors">
             <div className="flex items-start justify-between mb-3">
-              <div className="w-8 h-8 rounded-lg bg-success/10 flex items-center justify-center">
-                <TrendingUp className="w-4 h-4 text-success" />
+              <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${isNegativePred ? "bg-danger/10" : "bg-success/10"}`}>
+                {isNegativePred ? (
+                  <TrendingDown className="w-4 h-4 text-danger" />
+                ) : (
+                  <TrendingUp className="w-4 h-4 text-success" />
+                )}
               </div>
+              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-background border border-card-border text-muted">
+                Live BTC: ${Number(stats.liveBtcPrice || 0).toLocaleString()}
+              </span>
             </div>
             <div>
               <p className="text-[10px] font-medium text-muted mb-1">24h Prediction</p>
-              <h3 className="text-xl font-bold text-success">+2.1%</h3>
-              <p className="text-[9px] text-muted mt-1">Target: $45,200</p>
+              <h3 className={`text-xl font-bold ${isNegativePred ? "text-danger" : "text-success"}`}>
+                {stats.prediction24hPct}
+              </h3>
+              <p className="text-[9px] text-muted mt-1">
+                Target: ${Number(stats.targetPrice24h || 0).toLocaleString()}
+              </p>
             </div>
           </div>
+
           <div className="p-4 rounded-xl bg-card border border-card-border group hover:border-orange-500/30 transition-colors">
             <div className="flex items-start justify-between mb-3">
               <div className="w-8 h-8 rounded-lg bg-orange-500/10 flex items-center justify-center">
                 <Target className="w-4 h-4 text-orange-500" />
               </div>
+              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-background border border-card-border text-muted">
+                Min Filter: {prefs.minConfidence}%
+              </span>
             </div>
             <div>
-              <p className="text-[10px] font-medium text-muted mb-1">Confidence Level</p>
-              <h3 className="text-xl font-bold text-foreground">85%</h3>
-              <p className="text-[9px] text-muted mt-1">High accuracy</p>
+              <p className="text-[10px] font-medium text-muted mb-1">Avg FinBERT Confidence</p>
+              <h3 className="text-xl font-bold text-foreground">{stats.avgConfidence}%</h3>
+              <p className="text-[9px] text-muted mt-1">Real-time NLP score calibration</p>
             </div>
           </div>
+
           <div className="p-4 rounded-xl bg-card border border-card-border group hover:border-danger/30 transition-colors">
             <div className="flex items-start justify-between mb-3">
               <div className="w-8 h-8 rounded-lg bg-danger/10 flex items-center justify-center">
                 <Bell className="w-4 h-4 text-danger" />
               </div>
+              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-danger/10 text-danger border border-danger/20">
+                {stats.unreadCount} unread
+              </span>
             </div>
             <div>
               <p className="text-[10px] font-medium text-muted mb-1">Active Alerts</p>
-              <h3 className="text-xl font-bold text-foreground">12</h3>
-              <p className="text-[9px] text-danger mt-1">2 high impact</p>
+              <h3 className="text-xl font-bold text-foreground">{stats.activeAlertsCount}</h3>
+              <p className="text-[9px] text-danger mt-1">
+                {stats.highImpactActiveCount} high impact • {stats.batchedQueueCount} batched
+              </p>
             </div>
           </div>
+
           <div className="p-4 rounded-xl bg-card border border-card-border group hover:border-blue-500/30 transition-colors">
             <div className="flex items-start justify-between mb-3">
               <div className="w-8 h-8 rounded-lg bg-blue-500/10 flex items-center justify-center">
                 <Clock className="w-4 h-4 text-blue-500" />
               </div>
+              <span
+                className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                  whatsappStatus.phoneVerified
+                    ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/20"
+                    : "bg-amber-500/10 text-amber-500 border-amber-500/20"
+                }`}
+              >
+                {whatsappStatus.phoneVerified ? "WA Unlocked" : "WA Locked"}
+              </span>
             </div>
             <div>
-              <p className="text-[10px] font-medium text-muted mb-1">Avg Response</p>
-              <h3 className="text-xl font-bold text-foreground">2.4s</h3>
-              <p className="text-[9px] text-muted mt-1">From news to alert</p>
+              <p className="text-[10px] font-medium text-muted mb-1">Avg Pipeline Response</p>
+              <h3 className="text-xl font-bold text-foreground">{stats.avgResponseSec}</h3>
+              <p className="text-[9px] text-muted mt-1">Scraping to alert dispatch</p>
             </div>
           </div>
         </div>
 
+        {/* Configurable Alert Preferences Drawer (FE-2, FE-3, FE-4 & WhatsApp Channel) */}
+        {showConfig && (
+          <div className="p-6 rounded-xl bg-card border border-card-border flex flex-col gap-6 animate-in slide-in-from-top-4 duration-300 shadow-lg">
+            <div className="flex items-center justify-between border-b border-card-border/50 pb-4">
+              <div>
+                <h3 className="text-base font-bold text-foreground flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-orange-500" />
+                  Alert & Multi-Channel Preferences
+                </h3>
+                <p className="text-xs text-muted mt-0.5">
+                  Customize thresholds, notification channels, monitored topics, content fields, and fatigue-reducing batching
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowConfig(false)}
+                className="p-1.5 hover:bg-card-border/50 rounded-lg transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4 text-muted" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+              {/* Left Column: Thresholds, Topics, Content Config */}
+              <div className="space-y-6">
+                <div>
+                  <h4 className="text-xs font-bold text-muted uppercase tracking-wider mb-4">
+                    1. Impact Priority Tiers (FE-1)
+                  </h4>
+                  <div className="space-y-3">
+                    {[
+                      {
+                        key: "high" as const,
+                        label: "High Impact Events",
+                        desc: "Predicted move > 2% — Immediate priority alert",
+                        icon: AlertTriangle,
+                        color: "text-danger",
+                      },
+                      {
+                        key: "medium" as const,
+                        label: "Medium Impact Events",
+                        desc: "Predicted move 0.5% – 2% — Configurable batching",
+                        icon: AlertTriangle,
+                        color: "text-orange-500",
+                      },
+                      {
+                        key: "low" as const,
+                        label: "Low Impact Events",
+                        desc: "Predicted move < 0.5% — Digest summary only",
+                        icon: ShieldAlert,
+                        color: "text-blue-500",
+                      },
+                    ].map((tier) => {
+                      const active = prefs.impactLevels[tier.key];
+                      return (
+                        <button
+                          key={tier.key}
+                          type="button"
+                          onClick={() =>
+                            setPrefs((p) => ({
+                              ...p,
+                              impactLevels: {
+                                ...p.impactLevels,
+                                [tier.key]: !active,
+                              },
+                            }))
+                          }
+                          className="w-full flex items-center justify-between p-3 rounded-xl border border-card-border bg-background/50 hover:bg-card-border/20 transition-colors cursor-pointer text-left"
+                        >
+                          <div className="flex items-center gap-3">
+                            <div className="w-8 h-8 rounded-lg bg-card-border/40 flex items-center justify-center">
+                              <tier.icon className={`w-4 h-4 ${tier.color}`} />
+                            </div>
+                            <div>
+                              <p className="text-sm font-bold text-foreground">{tier.label}</p>
+                              <p className="text-[10px] text-muted">{tier.desc}</p>
+                            </div>
+                          </div>
+                          <div
+                            className={`w-10 h-5 rounded-full relative transition-colors ${
+                              active ? "bg-orange-500" : "bg-card-border"
+                            }`}
+                          >
+                            <div
+                              className={`absolute top-1 w-3 h-3 bg-white rounded-full transition-all ${
+                                active ? "right-1" : "left-1"
+                              }`}
+                            />
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Confidence Threshold */}
+                <div className="p-4 rounded-xl border border-card-border bg-background/50">
+                  <div className="flex justify-between items-center mb-2">
+                    <p className="text-sm font-bold text-foreground">Minimum Confidence</p>
+                    <span className="text-sm font-bold text-orange-500">
+                      {prefs.minConfidence}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min="50"
+                    max="95"
+                    value={prefs.minConfidence}
+                    onChange={(e) =>
+                      setPrefs((p) => ({
+                        ...p,
+                        minConfidence: parseInt(e.target.value, 10),
+                      }))
+                    }
+                    className="w-full h-1.5 bg-card-border rounded-full appearance-none cursor-pointer accent-orange-500"
+                  />
+                  <div className="flex justify-between mt-1.5 text-[10px] text-muted font-medium">
+                    <span>50% (More alerts)</span>
+                    <span>70% (Balanced)</span>
+                    <span>95% (Strict)</span>
+                  </div>
+                </div>
+
+                {/* Monitored Topics (FE-3) */}
+                <div>
+                  <h4 className="text-xs font-bold text-muted uppercase tracking-wider mb-3">
+                    2. Monitored Topics (FE-3)
+                  </h4>
+                  <div className="flex flex-wrap gap-2">
+                    {ALL_MONITORED_TOPICS.map((topic) => {
+                      const selected = prefs.monitoredTopics.includes(topic);
+                      return (
+                        <button
+                          key={topic}
+                          type="button"
+                          onClick={() => toggleTopic(topic)}
+                          className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+                            selected
+                              ? "bg-primary/15 border-primary text-primary"
+                              : "bg-background border-card-border text-muted hover:text-foreground"
+                          }`}
+                        >
+                          {selected ? `✓ ${topic}` : topic}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Alert Content Fields (FE-2) */}
+                <div>
+                  <h4 className="text-xs font-bold text-muted uppercase tracking-wider mb-3">
+                    3. Configurable Alert Content (FE-2)
+                  </h4>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {[
+                      { key: "includeHeadline" as const, label: "News Headline" },
+                      { key: "includeSentiment" as const, label: "FinBERT Sentiment" },
+                      { key: "includePredictedImpact" as const, label: "XGBoost Impact %" },
+                      { key: "includeConfidence" as const, label: "Confidence Score" },
+                    ].map((cf) => {
+                      const checked = prefs.contentConfig[cf.key];
+                      return (
+                        <button
+                          key={cf.key}
+                          type="button"
+                          onClick={() =>
+                            setPrefs((p) => ({
+                              ...p,
+                              contentConfig: {
+                                ...p.contentConfig,
+                                [cf.key]: !checked,
+                              },
+                            }))
+                          }
+                          className={`flex items-center gap-2 p-2.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
+                            checked
+                              ? "bg-primary/10 border-primary/40 text-foreground"
+                              : "bg-background border-card-border text-muted"
+                          }`}
+                        >
+                          <div
+                            className={`w-4 h-4 rounded flex items-center justify-center ${
+                              checked ? "bg-primary text-white" : "border border-card-border"
+                            }`}
+                          >
+                            {checked && <Check className="w-3 h-3" />}
+                          </div>
+                          <span>{cf.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Right Column: Multi-Channel Delivery (Web Push, Email, WhatsApp) & Batching/Quiet Hours */}
+              <div className="space-y-6">
+                <div>
+                  <h4 className="text-xs font-bold text-muted uppercase tracking-wider mb-4">
+                    4. Delivery Channels (FE-2 & WhatsApp Channel)
+                  </h4>
+                  <div className="space-y-3">
+                    {/* Web Push */}
+                    <div className="p-3.5 rounded-xl border border-card-border bg-background/50 flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center">
+                          <Bell className="w-4 h-4 text-primary" />
+                        </div>
+                        <div>
+                          <p className="text-sm font-bold text-foreground">Web Push Notifications</p>
+                          <p className="text-[10px] text-muted">Instant browser alerts via Service Worker</p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={testingPush}
+                          onClick={handleTestWebPush}
+                          className="px-2.5 py-1 rounded-md bg-card border border-card-border text-[11px] font-semibold text-foreground hover:bg-card-border/60 cursor-pointer"
+                        >
+                          {testingPush ? "..." : "Test Push"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleEnableWebPush(!prefs.channels.webPush)}
+                          className={`w-10 h-5 rounded-full relative transition-colors cursor-pointer ${
+                            prefs.channels.webPush ? "bg-orange-500" : "bg-card-border"
+                          }`}
+                        >
+                          <div
+                            className={`absolute top-1 w-3 h-3 bg-white rounded-full transition-all ${
+                              prefs.channels.webPush ? "right-1" : "left-1"
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Email Alerts */}
+                    <div className="p-3.5 rounded-xl border border-card-border bg-background/50 flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <div className="w-8 h-8 rounded-lg bg-blue-500/10 flex items-center justify-center">
+                          <Mail className="w-4 h-4 text-blue-500" />
+                        </div>
+                        <div>
+                          <p className="text-sm font-bold text-foreground">Email Alerts & Digests</p>
+                          <p className="text-[10px] text-muted">SMTP delivery for high impact & batched summaries</p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={testingEmail}
+                          onClick={handleTestEmail}
+                          className="px-2.5 py-1 rounded-md bg-card border border-card-border text-[11px] font-semibold text-foreground hover:bg-card-border/60 cursor-pointer"
+                        >
+                          {testingEmail ? "Sending..." : "Test Email"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPrefs((p) => ({
+                              ...p,
+                              channels: { ...p.channels, email: !p.channels.email },
+                            }))
+                          }
+                          className={`w-10 h-5 rounded-full relative transition-colors cursor-pointer ${
+                            prefs.channels.email ? "bg-orange-500" : "bg-card-border"
+                          }`}
+                        >
+                          <div
+                            className={`absolute top-1 w-3 h-3 bg-white rounded-full transition-all ${
+                              prefs.channels.email ? "right-1" : "left-1"
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* WhatsApp Official Channel Gatekeeper & Redirect */}
+                    <WhatsAppChannelCard
+                      phone={whatsappStatus.phone}
+                      phoneVerified={whatsappStatus.phoneVerified}
+                      whatsappOptIn={whatsappStatus.whatsappOptIn}
+                      channelEnabled={whatsappStatus.channelEnabled}
+                      channelName={whatsappStatus.channelName}
+                      channelUrl={whatsappStatus.channelUrl}
+                      isEnabledInPrefs={prefs.channels.whatsapp}
+                      onToggleChannelPref={(val) =>
+                        setPrefs((p) => ({
+                          ...p,
+                          channels: { ...p.channels, whatsapp: val },
+                        }))
+                      }
+                      onVerified={(newPhone) => {
+                        setWhatsappStatus((ws) => ({
+                          ...ws,
+                          phone: newPhone,
+                          phoneVerified: true,
+                        }));
+                        setPrefs((p) => ({
+                          ...p,
+                          channels: { ...p.channels, whatsapp: true },
+                        }));
+                      }}
+                      onSubscribed={() => {
+                        setWhatsappStatus((ws) => ({ ...ws, whatsappOptIn: true }));
+                        setPrefs((p) => ({
+                          ...p,
+                          channels: { ...p.channels, whatsapp: true },
+                        }));
+                      }}
+                    />
+                  </div>
+                </div>
+
+                {/* Batching & Quiet Hours (FE-3, FE-4) */}
+                <div className="p-4 rounded-xl border border-card-border bg-background/50 space-y-4">
+                  <div>
+                    <h4 className="text-xs font-bold text-muted uppercase tracking-wider mb-2">
+                      5. Notification Batching & Timing (FE-4)
+                    </h4>
+                    <select
+                      value={prefs.batchingMode}
+                      onChange={(e) =>
+                        setPrefs((p) => ({
+                          ...p,
+                          batchingMode: e.target.value as BatchingMode,
+                        }))
+                      }
+                      className="w-full bg-card border border-card-border rounded-lg px-3 py-2 text-xs text-foreground focus:outline-none focus:border-primary cursor-pointer"
+                    >
+                      <option value="immediate_high_batch_rest">
+                        Prioritized: Immediate High Impact + Batch Medium/Low (Recommended)
+                      </option>
+                      <option value="all_immediate">
+                        All Immediate (Zero delay for all matching news)
+                      </option>
+                      <option value="hourly_digest">
+                        Hourly Digest (Group notifications hourly)
+                      </option>
+                      <option value="daily_digest">
+                        Daily Digest (Single consolidated summary)
+                      </option>
+                    </select>
+                  </div>
+
+                  <div className="pt-3 border-t border-card-border/40 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Moon className="w-4 h-4 text-indigo-400" />
+                        <div>
+                          <p className="text-xs font-bold text-foreground">Quiet Hours</p>
+                          <p className="text-[10px] text-muted">
+                            Silence lower-priority pings overnight
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPrefs((p) => ({
+                            ...p,
+                            quietHours: {
+                              ...p.quietHours,
+                              enabled: !p.quietHours.enabled,
+                            },
+                          }))
+                        }
+                        className={`w-10 h-5 rounded-full relative transition-colors cursor-pointer ${
+                          prefs.quietHours.enabled ? "bg-indigo-500" : "bg-card-border"
+                        }`}
+                      >
+                        <div
+                          className={`absolute top-1 w-3 h-3 bg-white rounded-full transition-all ${
+                            prefs.quietHours.enabled ? "right-1" : "left-1"
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {prefs.quietHours.enabled && (
+                      <div className="space-y-2">
+                        <div className="grid grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[10px] text-muted mb-1">Start</label>
+                            <input
+                              type="time"
+                              value={prefs.quietHours.start}
+                              onChange={(e) =>
+                                setPrefs((p) => ({
+                                  ...p,
+                                  quietHours: { ...p.quietHours, start: e.target.value },
+                                }))
+                              }
+                              className="w-full bg-card border border-card-border rounded-lg px-2.5 py-1.5 text-xs text-foreground"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-muted mb-1">End</label>
+                            <input
+                              type="time"
+                              value={prefs.quietHours.end}
+                              onChange={(e) =>
+                                setPrefs((p) => ({
+                                  ...p,
+                                  quietHours: { ...p.quietHours, end: e.target.value },
+                                }))
+                              }
+                              className="w-full bg-card border border-card-border rounded-lg px-2.5 py-1.5 text-xs text-foreground"
+                            />
+                          </div>
+                        </div>
+                        <label className="flex items-center gap-2 text-[11px] text-muted cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={prefs.quietHours.allowCriticalOverride}
+                            onChange={(e) =>
+                              setPrefs((p) => ({
+                                ...p,
+                                quietHours: {
+                                  ...p.quietHours,
+                                  allowCriticalOverride: e.target.checked,
+                                },
+                              }))
+                            }
+                            className="accent-primary"
+                          />
+                          <span>Still allow Critical High-Impact BTC alerts during quiet hours</span>
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-4 border-t border-card-border/40">
+              <button
+                type="button"
+                disabled={savingPrefs}
+                onClick={handleResetDefaults}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-muted hover:text-foreground transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset to Default</span>
+              </button>
+              <button
+                type="button"
+                disabled={savingPrefs}
+                onClick={handleSavePreferences}
+                className="px-6 py-2 bg-orange-500 text-white text-xs font-bold rounded-xl hover:bg-orange-600 transition-all shadow-lg shadow-orange-500/20 cursor-pointer disabled:opacity-50 inline-flex items-center gap-2"
+              >
+                {savingPrefs && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{savingPrefs ? "Saving..." : "Save Settings"}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Main Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-          
-          {/* Prediction Chart */}
+          {/* Prediction Chart (Live BTC + XGBoost Curve) */}
           <div className="lg:col-span-2 p-5 rounded-xl bg-card border border-card-border">
             <div className="flex items-center justify-between mb-6">
-              <h3 className="text-sm font-bold text-foreground">Price Movement Prediction</h3>
+              <div>
+                <h3 className="text-sm font-bold text-foreground">Price Movement Prediction</h3>
+                <p className="text-[10px] text-muted">
+                  Projected BTC/USDT trajectory derived from live spot price & XGBoost signal
+                </p>
+              </div>
               <div className="flex p-1 bg-background rounded-lg border border-card-border">
                 {(["24h", "48h", "7d"] as const).map((tf) => (
                   <button
                     key={tf}
+                    type="button"
                     onClick={() => setTimeframe(tf)}
-                    className={`px-3 py-1 text-[10px] font-bold rounded-md transition-all ${
-                      timeframe === tf 
-                        ? "bg-orange-500 text-white shadow-md" 
+                    className={`px-3 py-1 text-[10px] font-bold rounded-md transition-all cursor-pointer ${
+                      timeframe === tf
+                        ? "bg-orange-500 text-white shadow-md"
                         : "text-muted hover:text-foreground"
                     }`}
                   >
@@ -176,277 +997,512 @@ export default function PredictionsAlerts() {
                 ))}
               </div>
             </div>
+
             <div className="h-[250px] w-full relative">
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                <AreaChart
+                  data={chartData}
+                  margin={{ top: 10, right: 10, left: -10, bottom: 0 }}
+                >
                   <defs>
                     <linearGradient id="colorPred" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor={isDark ? "#10B981" : "#059669"} stopOpacity={isDark ? 0.15 : 0.25}/>
-                      <stop offset="95%" stopColor={isDark ? "#10B981" : "#059669"} stopOpacity={0}/>
+                      <stop
+                        offset="5%"
+                        stopColor={
+                          isNegativePred
+                            ? "#EF4444"
+                            : isDark
+                            ? "#10B981"
+                            : "#059669"
+                        }
+                        stopOpacity={0.22}
+                      />
+                      <stop
+                        offset="95%"
+                        stopColor={
+                          isNegativePred
+                            ? "#EF4444"
+                            : isDark
+                            ? "#10B981"
+                            : "#059669"
+                        }
+                        stopOpacity={0}
+                      />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid strokeDasharray="3 3" vertical={true} stroke={isDark ? "#1F2937" : "#E2E8F0"} opacity={0.6} />
-                  <XAxis 
-                    dataKey="time" 
-                    stroke={isDark ? "#475569" : "#64748B"} 
-                    fontSize={10} 
-                    axisLine={false} 
-                    tickLine={false} 
+                  <CartesianGrid
+                    strokeDasharray="3 3"
+                    vertical={true}
+                    stroke={isDark ? "#1F2937" : "#E2E8F0"}
+                    opacity={0.6}
+                  />
+                  <XAxis
+                    dataKey="time"
+                    stroke={isDark ? "#94A3B8" : "#64748B"}
+                    fontSize={10}
+                    axisLine={false}
+                    tickLine={false}
                     dy={10}
                   />
-                  <YAxis 
-                    stroke={isDark ? "#475569" : "#64748B"} 
-                    fontSize={10} 
-                    axisLine={false} 
-                    tickLine={false} 
-                    domain={['dataMin - 100', 'dataMax + 100']}
-                    ticks={[43780, 44630, 45480, 47000]}
+                  <YAxis
+                    stroke={isDark ? "#94A3B8" : "#64748B"}
+                    fontSize={10}
+                    axisLine={false}
+                    tickLine={false}
+                    domain={["dataMin - 200", "dataMax + 200"]}
+                    tickFormatter={(v) => `$${Math.round(v / 1000)}k`}
                   />
-                  <Tooltip 
+                  <Tooltip
                     content={({ active, payload, label }) => {
                       if (active && payload && payload.length) {
                         return (
-                          <div className="bg-card border border-card-border p-3 rounded-lg shadow-xl min-w-[120px]">
-                            <p className="text-[11px] font-bold text-foreground mb-1">{label}</p>
-                            <p className="text-[11px] text-success font-medium">predicted : ${payload[0].value?.toLocaleString()}</p>
+                          <div className="bg-card border border-card-border p-3 rounded-lg shadow-xl min-w-[130px]">
+                            <p className="text-[11px] font-bold text-foreground mb-1">
+                              {label}
+                            </p>
+                            <p
+                              className={`text-[11px] font-medium ${
+                                isNegativePred ? "text-danger" : "text-success"
+                              }`}
+                            >
+                              Projected: ${Number(payload[0].value).toLocaleString()}
+                            </p>
                           </div>
                         );
                       }
                       return null;
                     }}
                   />
-                  <Area 
-                    type="monotone" 
-                    dataKey="price" 
-                    stroke={isDark ? "#10B981" : "#059669"} 
-                    strokeWidth={2} 
-                    strokeDasharray="4 4" 
-                    fillOpacity={1} 
-                    fill="url(#colorPred)" 
+                  <Area
+                    type="monotone"
+                    dataKey="price"
+                    stroke={
+                      isNegativePred ? "#EF4444" : isDark ? "#10B981" : "#059669"
+                    }
+                    strokeWidth={2}
+                    strokeDasharray="4 4"
+                    fillOpacity={1}
+                    fill="url(#colorPred)"
                     isAnimationActive={false}
-                    dot={{ r: 3, fill: isDark ? '#10B981' : '#059669', strokeWidth: 0 }}
-                    activeDot={{ r: 5, fill: '#fff', stroke: isDark ? '#10B981' : '#059669', strokeWidth: 2 }}
+                    dot={{
+                      r: 3,
+                      fill: isNegativePred
+                        ? "#EF4444"
+                        : isDark
+                        ? "#10B981"
+                        : "#059669",
+                      strokeWidth: 0,
+                    }}
                   />
                 </AreaChart>
               </ResponsiveContainer>
             </div>
-            
+
             <div className="mt-8 flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-card-border/30">
               <div className="flex gap-8">
                 <div>
-                  <p className="text-[10px] text-muted mb-0.5">Current Price:</p>
-                  <p className="text-xs font-bold text-foreground">$44,280</p>
+                  <p className="text-[10px] text-muted mb-0.5">Live Price:</p>
+                  <p className="text-xs font-bold text-foreground">
+                    ${Number(stats.liveBtcPrice || 0).toLocaleString()}
+                  </p>
                 </div>
                 <div>
-                  <p className="text-[10px] text-muted mb-0.5">Predicted ({timeframe}):</p>
-                  <p className="text-xs font-bold text-success">$45,200 (+2.1%)</p>
+                  <p className="text-[10px] text-muted mb-0.5">
+                    Predicted ({timeframe}):
+                  </p>
+                  <p
+                    className={`text-xs font-bold ${
+                      isNegativePred ? "text-danger" : "text-success"
+                    }`}
+                  >
+                    ${Number(selectedTargetPrice || 0).toLocaleString()} (
+                    {stats.prediction24hPct})
+                  </p>
                 </div>
               </div>
               <div className="w-full sm:w-48">
                 <div className="flex justify-between text-[10px] mb-1.5">
                   <span className="text-muted">Confidence:</span>
-                  <span className="text-success font-bold">85%</span>
+                  <span className="text-success font-bold">
+                    {stats.avgConfidence}%
+                  </span>
                 </div>
                 <div className="w-full h-1.5 bg-card-border rounded-full overflow-hidden">
-                  <div className="h-full bg-success" style={{ width: '85%' }}></div>
+                  <div
+                    className="h-full bg-success"
+                    style={{ width: `${stats.avgConfidence}%` }}
+                  />
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Impact by Category */}
+          {/* Impact by Category (Live MongoDB Aggregation) */}
           <div className="lg:col-span-1 p-5 rounded-xl bg-card border border-card-border flex flex-col justify-between">
             <div>
-              <h3 className="text-sm font-bold text-foreground mb-6">Impact by Category</h3>
+              <h3 className="text-sm font-bold text-foreground mb-6">
+                Impact by Category
+              </h3>
               <div className="space-y-5">
-                {[
-                  { name: "Regulation", val: 85, impact: "+85" },
-                  { name: "Adoption", val: 72, impact: "+72" },
-                  { name: "Market", val: 45, impact: "45" },
-                  { name: "Technology", val: 38, impact: "+38" },
-                  { name: "Macro Econ", val: 65, impact: "+65" }
-                ].map((item) => (
+                {categoryImpacts.map((item) => (
                   <div key={item.name}>
                     <div className="flex justify-between items-center text-[11px] mb-2">
-                      <span className="text-foreground font-medium">{item.name}</span>
+                      <span className="text-foreground font-medium">
+                        {item.name}{" "}
+                        <span className="text-[10px] text-muted">
+                          ({item.articles} news)
+                        </span>
+                      </span>
                       <div className="flex items-center gap-1">
                         <TrendingUp className="w-3 h-3 text-success" />
-                        <span className="text-foreground font-bold">{item.impact}</span>
+                        <span className="text-foreground font-bold">
+                          {item.impact}
+                        </span>
                       </div>
                     </div>
                     <div className="w-full h-1.5 bg-card-border/50 rounded-full overflow-hidden">
-                      <div 
-                        className={`h-full ${item.val > 50 ? 'bg-success' : 'bg-muted'}`} 
+                      <div
+                        className={`h-full ${
+                          item.val > 55 ? "bg-success" : "bg-primary"
+                        }`}
                         style={{ width: `${item.val}%` }}
-                      ></div>
+                      />
                     </div>
                   </div>
                 ))}
               </div>
             </div>
-            
+
             <div className="mt-8 pt-6 border-t border-card-border/30">
-              <h4 className="text-[10px] font-medium text-muted mb-1.5">Overall Market Sentiment</h4>
-              <p className="text-xl font-bold text-success mb-1">Bullish</p>
-              <p className="text-[10px] text-muted leading-relaxed">Strong positive indicators across most categories.</p>
+              <h4 className="text-[10px] font-medium text-muted mb-1.5">
+                Overall Market Sentiment
+              </h4>
+              <p
+                className={`text-xl font-bold mb-1 ${
+                  stats.overallSentiment === "Bullish"
+                    ? "text-success"
+                    : stats.overallSentiment === "Bearish"
+                    ? "text-danger"
+                    : "text-foreground"
+                }`}
+              >
+                {stats.overallSentiment}
+              </p>
+              <p className="text-[10px] text-muted leading-relaxed">
+                Computed live across active financial news categories in MongoDB.
+              </p>
             </div>
           </div>
 
           {/* Active Alerts List */}
           <div className="lg:col-span-3 p-5 rounded-xl bg-card border border-card-border">
-            <div className="flex items-center justify-between mb-6">
-              <div className="flex items-center gap-2">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+              <div className="flex items-center gap-2.5">
                 <BellRing className="w-4 h-4 text-orange-500" />
-                <h3 className="text-sm font-bold text-foreground">Active Alerts</h3>
-              </div>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-danger/10 text-danger border border-danger/20">
-                {alerts.filter(a => a.type === "HIGH IMPACT").length} Active
-              </span>
-            </div>
-            
-            <div className="space-y-3">
-              {alerts.map((alert) => (
-                <div key={alert.id} className="group p-4 bg-background border border-card-border/60 rounded-xl hover:bg-card-border/30 transition-all">
-                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                    <div className="space-y-1.5">
-                      <div className="flex items-center gap-2">
-                        <AlertTriangle className={`w-3.5 h-3.5 ${alert.type === 'HIGH IMPACT' ? 'text-danger' : 'text-orange-500'}`} />
-                        <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full border ${
-                          alert.type === 'HIGH IMPACT' 
-                            ? 'bg-danger/10 text-danger border-danger/20' 
-                            : 'bg-orange-500/10 text-orange-500 border-orange-500/20'
-                        }`}>
-                          {alert.type}
-                        </span>
-                        <span className="text-[10px] text-muted">{alert.time}</span>
-                      </div>
-                      <h4 className="text-sm font-bold text-foreground group-hover:text-primary transition-colors">{alert.title}</h4>
-                      <div className="flex items-center gap-4">
-                        <div className="flex items-center gap-1.5">
-                          <TrendingUp className="w-3 h-3 text-success" />
-                          <span className="text-[10px] text-muted">Prediction: <strong className="text-success">{alert.prediction}</strong></span>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-[10px] text-muted">Confidence: <strong className="text-foreground">{alert.confidence}</strong></span>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button className="flex-1 md:flex-none px-4 py-1.5 bg-card border border-card-border hover:bg-card-border text-foreground text-[11px] font-bold rounded-lg transition-colors">
-                        View Details
-                      </button>
-                      <button 
-                        onClick={() => dismissAlert(alert.id)}
-                        className="p-1.5 text-muted hover:text-danger hover:bg-danger/10 rounded-lg transition-all"
-                      >
-                        <span className="text-[11px] font-bold px-1">Dismiss</span>
-                      </button>
-                    </div>
-                  </div>
-                  <div className="mt-3 w-full h-1 bg-card-border/30 rounded-full overflow-hidden">
-                    <div className="h-full bg-card-border/50" style={{ width: '100%' }}></div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Alert Settings */}
-          {showConfig && (
-            <div className="lg:col-span-3 p-6 rounded-xl bg-card border border-card-border flex flex-col gap-8 animate-in slide-in-from-top-4 duration-300">
-              <div className="flex items-center justify-between border-b border-card-border/30 pb-4">
-                <h3 className="text-base font-bold text-foreground">Alert Settings</h3>
-                <button onClick={() => setShowConfig(false)} className="p-1 hover:bg-card-border/50 rounded-lg transition-colors">
-                  <X className="w-4 h-4 text-muted" />
-                </button>
-              </div>
-              
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-12">
-                <div>
-                  <h4 className="text-xs font-bold text-muted uppercase tracking-wider mb-6">Alert Types</h4>
-                  <div className="space-y-6">
-                    {[
-                      { label: "High Impact Events", desc: "Predicted impact > 2%", icon: AlertTriangle, color: "text-danger" },
-                      { label: "Medium Impact Events", desc: "Predicted impact 0.5-2%", icon: AlertTriangle, color: "text-orange-500" },
-                      { label: "Low Impact Events", desc: "Predicted impact < 0.5%", icon: ShieldAlert, color: "text-blue-500" }
-                    ].map((type, i) => (
-                      <div key={type.label} className="flex items-center justify-between group cursor-pointer">
-                        <div className="flex items-center gap-3">
-                          <div className={`w-8 h-8 rounded-lg bg-card-border/30 flex items-center justify-center`}>
-                            <type.icon className={`w-4 h-4 ${type.color}`} />
-                          </div>
-                          <div>
-                            <p className="text-sm font-bold text-white group-hover:text-primary transition-colors">{type.label}</p>
-                            <p className="text-[10px] text-muted">{type.desc}</p>
-                          </div>
-                        </div>
-                        <div className={`w-10 h-5 rounded-full relative transition-colors ${i < 2 ? 'bg-orange-500' : 'bg-card-border'}`}>
-                          <div className={`absolute top-1 w-3 h-3 bg-white rounded-full transition-all ${i < 2 ? 'right-1' : 'left-1'}`}></div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-                
-                <div>
-                  <h4 className="text-xs font-bold text-muted uppercase tracking-wider mb-6">Notification Channels</h4>
-                  <div className="space-y-6">
-                    {[
-                      { label: "Push Notifications", desc: "Browser alerts", icon: Bell, checked: true },
-                      { label: "Email Notifications", desc: "Digest summary", icon: BellRing, checked: true }
-                    ].map((channel) => (
-                      <div key={channel.label} className="flex items-center justify-between group cursor-pointer">
-                        <div className="flex items-center gap-3">
-                          <div className="w-8 h-8 rounded-lg bg-card-border/30 flex items-center justify-center">
-                            <channel.icon className="w-4 h-4 text-primary" />
-                          </div>
-                          <div>
-                            <p className="text-sm font-bold text-white group-hover:text-primary transition-colors">{channel.label}</p>
-                            <p className="text-[10px] text-muted">{channel.desc}</p>
-                          </div>
-                        </div>
-                        <div className="w-5 h-5 rounded border-2 border-orange-500 flex items-center justify-center bg-orange-500 text-white">
-                          <Activity className="w-3 h-3" />
-                        </div>
-                      </div>
-                    ))}
-
-                    <div className="pt-6 border-t border-card-border/30">
-                      <div className="flex justify-between items-center mb-4">
-                        <p className="text-sm font-bold text-white">Minimum Confidence</p>
-                        <span className="text-sm font-bold text-orange-500">{confidence}%</span>
-                      </div>
-                      <input 
-                        type="range" 
-                        min="50" 
-                        max="95" 
-                        value={confidence}
-                        onChange={(e) => setConfidence(parseInt(e.target.value))}
-                        className="w-full h-1.5 bg-card-border rounded-full appearance-none cursor-pointer accent-orange-500"
-                      />
-                      <div className="flex justify-between mt-2 text-[10px] text-muted font-medium">
-                        <span>50%</span>
-                        <span>70%</span>
-                        <span>95%</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
+                <h3 className="text-sm font-bold text-foreground">
+                  Prioritized Market Alerts
+                </h3>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-danger/10 text-danger border border-danger/20">
+                  {stats.highImpactActiveCount} High Impact
+                </span>
               </div>
 
-              <div className="flex items-center justify-end gap-4 pt-6 border-t border-card-border/30">
-                <button className="px-4 py-2 text-xs font-bold text-muted hover:text-white transition-colors">Reset to Default</button>
-                <button 
-                  onClick={() => setShowConfig(false)}
-                  className="px-6 py-2 bg-orange-500 text-white text-xs font-bold rounded-xl hover:bg-orange-600 transition-all shadow-lg shadow-orange-500/20"
+              <div className="flex flex-wrap items-center gap-2">
+                {(["ALL", "HIGH IMPACT", "MEDIUM IMPACT", "BATCHED"] as const).map(
+                  (f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => setAlertFilter(f)}
+                      className={`px-3 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
+                        alertFilter === f
+                          ? "bg-primary border-primary text-white"
+                          : "bg-background border-card-border text-muted hover:text-foreground"
+                      }`}
+                    >
+                      {f === "ALL"
+                        ? "All"
+                        : f === "HIGH IMPACT"
+                        ? "High Impact"
+                        : f === "MEDIUM IMPACT"
+                        ? "Medium"
+                        : "Batched Queue"}
+                    </button>
+                  )
+                )}
+
+                {stats.unreadCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={markAllRead}
+                    className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-semibold bg-card border border-card-border text-foreground hover:bg-card-border/60 cursor-pointer"
+                  >
+                    <CheckCheck className="w-3.5 h-3.5 text-success" />
+                    <span>Mark All Read</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={restoreDismissed}
+                  className="px-3 py-1 rounded-full text-[11px] font-semibold text-muted hover:text-foreground border border-transparent hover:border-card-border cursor-pointer"
                 >
-                  Save Settings
+                  Restore Dismissed
                 </button>
               </div>
             </div>
-          )}
+
+            {loading ? (
+              <div className="p-10 flex items-center justify-center gap-2 text-xs text-muted">
+                <Loader2 className="w-4 h-4 animate-spin text-primary" />
+                <span>Synchronizing alerts from live FinTrack news pipeline...</span>
+              </div>
+            ) : filteredAlerts.length === 0 ? (
+              <div className="p-10 text-center space-y-2">
+                <p className="text-sm font-semibold text-foreground">
+                  No active alerts match your current filter
+                </p>
+                <p className="text-xs text-muted">
+                  Try lowering your confidence filter in &quot;Configure Alerts&quot; or restoring dismissed notifications.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {filteredAlerts.map((alert) => {
+                  const isNegMove =
+                    String(alert.estimatedPriceChangePct || "").startsWith("-") ||
+                    alert.predictedDirection === "BEARISH";
+                  return (
+                    <div
+                      key={alert._id}
+                      className={`group p-4 bg-background border rounded-xl hover:bg-card-border/20 transition-all ${
+                        !alert.isRead
+                          ? "border-primary/40"
+                          : "border-card-border/60"
+                      }`}
+                    >
+                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                        <div className="space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {!alert.isRead && (
+                              <span
+                                className="w-2 h-2 rounded-full bg-primary"
+                                title="Unread alert"
+                              />
+                            )}
+                            <AlertTriangle
+                              className={`w-3.5 h-3.5 ${
+                                alert.impactLevel === "HIGH IMPACT"
+                                  ? "text-danger"
+                                  : "text-orange-500"
+                              }`}
+                            />
+                            <span
+                              className={`text-[9px] font-bold px-2 py-0.5 rounded-full border ${
+                                alert.impactLevel === "HIGH IMPACT"
+                                  ? "bg-danger/10 text-danger border-danger/20"
+                                  : alert.impactLevel === "MEDIUM IMPACT"
+                                  ? "bg-orange-500/10 text-orange-500 border-orange-500/20"
+                                  : "bg-blue-500/10 text-blue-500 border-blue-500/20"
+                              }`}
+                            >
+                              {alert.impactLevel}
+                            </span>
+                            <span className="text-[9px] font-semibold px-2 py-0.5 rounded-full bg-card border border-card-border text-muted">
+                              {alert.deliveryMode === "batched"
+                                ? alert.digestSent
+                                  ? "Batched (Sent)"
+                                  : "Batched Queue"
+                                : alert.deliveryMode === "quiet_queued"
+                                ? "Quiet Queued"
+                                : "Immediate"}
+                            </span>
+                            <span className="text-[9px] font-semibold px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
+                              {alert.topic}
+                            </span>
+                            <span className="text-[10px] text-muted">
+                              {formatTimeAgo(alert.publishedAt)} • {alert.source}
+                            </span>
+                          </div>
+
+                          <h4 className="text-sm font-bold text-foreground group-hover:text-primary transition-colors">
+                            {alert.title}
+                          </h4>
+
+                          <div className="flex flex-wrap items-center gap-4">
+                            <div className="flex items-center gap-1.5">
+                              {isNegMove ? (
+                                <TrendingDown className="w-3 h-3 text-danger" />
+                              ) : (
+                                <TrendingUp className="w-3 h-3 text-success" />
+                              )}
+                              <span className="text-[10px] text-muted">
+                                Prediction:{" "}
+                                <strong
+                                  className={
+                                    isNegMove ? "text-danger" : "text-success"
+                                  }
+                                >
+                                  {alert.predictedDirection} (
+                                  {alert.estimatedPriceChangePct})
+                                </strong>
+                              </span>
+                            </div>
+                            <span className="text-[10px] text-muted">
+                              Sentiment:{" "}
+                              <strong className="text-foreground">
+                                {alert.sentiment}
+                              </strong>
+                            </span>
+                            <span className="text-[10px] text-muted">
+                              Confidence:{" "}
+                              <strong className="text-foreground">
+                                {alert.confidence}%
+                              </strong>
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedAlert(alert);
+                              if (!alert.isRead) void markAlertRead(alert._id);
+                            }}
+                            className="flex-1 md:flex-none px-4 py-1.5 bg-card border border-card-border hover:bg-card-border text-foreground text-[11px] font-bold rounded-lg transition-colors cursor-pointer"
+                          >
+                            View Details
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void dismissAlert(alert._id)}
+                            className="p-1.5 text-muted hover:text-danger hover:bg-danger/10 rounded-lg transition-all cursor-pointer"
+                          >
+                            <span className="text-[11px] font-bold px-1">
+                              Dismiss
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
 
+        {/* Workable View Details Modal */}
+        {selectedAlert && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-sm">
+            <div className="bg-card border border-card-border rounded-2xl max-w-xl w-full p-6 shadow-2xl space-y-5 animate-in zoom-in-95 duration-200">
+              <div className="flex items-start justify-between gap-4 border-b border-card-border pb-4">
+                <div>
+                  <span
+                    className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
+                      selectedAlert.impactLevel === "HIGH IMPACT"
+                        ? "bg-danger/10 text-danger border-danger/20"
+                        : "bg-orange-500/10 text-orange-500 border-orange-500/20"
+                    }`}
+                  >
+                    {selectedAlert.impactLevel} • {selectedAlert.priority} PRIORITY
+                  </span>
+                  <h3 className="text-base font-bold text-foreground mt-2 leading-snug">
+                    {selectedAlert.title}
+                  </h3>
+                  <p className="text-xs text-muted mt-1">
+                    {selectedAlert.source} •{" "}
+                    {new Date(selectedAlert.publishedAt).toLocaleString()}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedAlert(null)}
+                  className="p-1.5 rounded-lg hover:bg-card-border/50 text-muted hover:text-foreground cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div className="p-3 rounded-xl bg-background border border-card-border">
+                  <span className="text-[10px] text-muted block">FinBERT Sentiment</span>
+                  <span className="font-bold text-foreground">{selectedAlert.sentiment}</span>
+                </div>
+                <div className="p-3 rounded-xl bg-background border border-card-border">
+                  <span className="text-[10px] text-muted block">3h Prediction</span>
+                  <span
+                    className={`font-bold ${
+                      selectedAlert.predictedDirection === "BEARISH"
+                        ? "text-danger"
+                        : "text-success"
+                    }`}
+                  >
+                    {selectedAlert.predictedDirection} ({selectedAlert.estimatedPriceChangePct})
+                  </span>
+                </div>
+                <div className="p-3 rounded-xl bg-background border border-card-border">
+                  <span className="text-[10px] text-muted block">Confidence</span>
+                  <span className="font-bold text-foreground">{selectedAlert.confidence}%</span>
+                </div>
+                <div className="p-3 rounded-xl bg-background border border-card-border">
+                  <span className="text-[10px] text-muted block">BTC at Release</span>
+                  <span className="font-bold text-foreground">
+                    {selectedAlert.priceAtAlert
+                      ? `$${Number(selectedAlert.priceAtAlert).toLocaleString()}`
+                      : `$${Number(stats.liveBtcPrice).toLocaleString()}`}
+                  </span>
+                </div>
+              </div>
+
+              {selectedAlert.whatsappMessage && (
+                <div>
+                  <p className="text-[11px] font-bold text-muted uppercase mb-1.5">
+                    Channel Broadcast Message Payload
+                  </p>
+                  <div className="p-3 rounded-xl bg-background border border-card-border text-[11px] text-foreground whitespace-pre-line font-mono max-h-40 overflow-y-auto">
+                    {selectedAlert.whatsappMessage}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-card-border">
+                <div className="flex flex-wrap gap-1.5">
+                  {selectedAlert.channelsDispatched.map((ch) => (
+                    <span
+                      key={ch}
+                      className="text-[10px] px-2 py-0.5 rounded bg-primary/10 text-primary font-semibold uppercase"
+                    >
+                      {ch.replace("_", " ")}
+                    </span>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {selectedAlert.link && (
+                    <a
+                      href={selectedAlert.link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-card border border-card-border text-xs font-bold text-foreground hover:bg-card-border/60 transition-colors"
+                    >
+                      <span>Source Article</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void dismissAlert(selectedAlert._id)}
+                    className="px-4 py-2 rounded-xl bg-danger text-white text-xs font-bold hover:bg-red-600 transition-colors cursor-pointer"
+                  >
+                    Dismiss Alert
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </DashboardLayout>
   );

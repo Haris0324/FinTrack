@@ -7,6 +7,7 @@ import dns from "dns/promises";
 import crypto from "crypto";
 import { sendVerificationEmail } from "@/lib/email";
 import { validatePassword } from "@/lib/validation";
+import { validateWhatsAppPhone } from "@/lib/phone-validation";
 
 async function verifyEmailDomain(email: string) {
   try {
@@ -32,13 +33,27 @@ async function verifyEmailDomain(email: string) {
 
 export async function POST(req: Request) {
   try {
-    const { name, email, password } = await req.json();
+    const { name, email, password, phone } = await req.json();
 
     if (!name || !email || !password) {
       return NextResponse.json(
         { message: "Please fill all fields" },
         { status: 400 }
       );
+    }
+
+    let verifiedPhone = "";
+    let phoneVerified = false;
+    if (typeof phone === "string" && phone.trim() !== "") {
+      const phoneCheck = await validateWhatsAppPhone(phone);
+      if (!phoneCheck.valid) {
+        return NextResponse.json(
+          { message: phoneCheck.reason || "Please provide a valid WhatsApp phone number." },
+          { status: 400 }
+        );
+      }
+      verifiedPhone = phoneCheck.formattedPhone;
+      phoneVerified = true;
     }
 
     // 1. Verify Domain MX records (Check if email is real)
@@ -83,6 +98,8 @@ export async function POST(req: Request) {
       name,
       email,
       password: hashedPassword,
+      phone: verifiedPhone,
+      phoneVerified,
       role: "user",
       providers: ["credentials"],
       isVerified: false,

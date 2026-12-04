@@ -6,8 +6,9 @@ import {
   Activity, AlertTriangle, BellRing, Brain, Check, Clock3, FileText, Loader2, 
   Plus, RefreshCw, Rss, ShieldCheck, Users, TrendingUp, Cpu, Server, Database, 
   Globe, ArrowUpRight, BarChart3, Sliders, ExternalLink, ShieldAlert, Sparkles,
-  Zap, CheckCircle2, ChevronRight, Layers, Eye
+  Zap, CheckCircle2, ChevronRight, Layers, Eye, MessageSquare
 } from "lucide-react";
+import toast from "react-hot-toast";
 import { 
   AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, 
   BarChart, Bar, Cell 
@@ -39,7 +40,20 @@ type Overview = {
   };
   sources: Source[];
   keywords: string[];
-  settings: { highImpactThresholdPct: number; emailAlertsEnabled: boolean; alertEmail: string };
+  settings: {
+    highImpactThresholdPct: number;
+    mediumImpactThresholdPct?: number;
+    emailAlertsEnabled: boolean;
+    alertEmail: string;
+    whatsappChannelEnabled?: boolean;
+    whatsappChannelName?: string;
+    whatsappChannelUrl?: string;
+    whatsappWebhookUrl?: string;
+    whatsappAutoBroadcast?: boolean;
+    batchDigestIntervalMins?: number;
+  };
+  whatsappBroadcasts?: { _id: string; title: string; message: string; channelName?: string; webhookDelivered?: boolean; createdAt: string }[];
+  verifiedWhatsappUsers?: number;
   pipeline: null | { 
     status: string; 
     completedAt: string | null; 
@@ -92,9 +106,16 @@ export default function AdminPanel() {
   const [keywordsInput, setKeywordsInput] = useState("");
   const [savingKeywords, setSavingKeywords] = useState(false);
   const [impactThreshold, setImpactThreshold] = useState("2");
+  const [mediumThreshold, setMediumThreshold] = useState("0.5");
   const [savingThreshold, setSavingThreshold] = useState(false);
   const [emailAlertsEnabled, setEmailAlertsEnabled] = useState(false);
   const [alertEmail, setAlertEmail] = useState("");
+  const [whatsappChannelEnabled, setWhatsappChannelEnabled] = useState(true);
+  const [whatsappChannelName, setWhatsappChannelName] = useState("FinTrack Official BTC Signals");
+  const [whatsappChannelUrl, setWhatsappChannelUrl] = useState("https://whatsapp.com/channel/0029VbFinTrackSignals");
+  const [whatsappWebhookUrl, setWhatsappWebhookUrl] = useState("");
+  const [whatsappAutoBroadcast, setWhatsappAutoBroadcast] = useState(true);
+  const [batchDigestIntervalMins, setBatchDigestIntervalMins] = useState("60");
 
   // Live BTC Ticker State via Binance WebSocket
   const [btcPrice, setBtcPrice] = useState<number | null>(null);
@@ -135,8 +156,15 @@ export default function AdminPanel() {
       setData(result);
       setKeywordsInput((result.keywords || []).join(", "));
       setImpactThreshold(String(result.settings?.highImpactThresholdPct ?? 2));
+      setMediumThreshold(String(result.settings?.mediumImpactThresholdPct ?? 0.5));
       setEmailAlertsEnabled(Boolean(result.settings?.emailAlertsEnabled));
       setAlertEmail(result.settings?.alertEmail || "");
+      setWhatsappChannelEnabled(result.settings?.whatsappChannelEnabled ?? true);
+      setWhatsappChannelName(result.settings?.whatsappChannelName || "FinTrack Official BTC Signals");
+      setWhatsappChannelUrl(result.settings?.whatsappChannelUrl || "https://whatsapp.com/channel/0029VbFinTrackSignals");
+      setWhatsappWebhookUrl(result.settings?.whatsappWebhookUrl || "");
+      setWhatsappAutoBroadcast(result.settings?.whatsappAutoBroadcast ?? true);
+      setBatchDigestIntervalMins(String(result.settings?.batchDigestIntervalMins ?? 60));
     } catch (err: unknown) {
       setError(errorText(err, "Could not load admin dashboard"));
     } finally {
@@ -216,12 +244,20 @@ export default function AdminPanel() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           highImpactThresholdPct: Number(impactThreshold),
+          mediumImpactThresholdPct: Number(mediumThreshold),
           emailAlertsEnabled,
           alertEmail,
+          whatsappChannelEnabled,
+          whatsappChannelName,
+          whatsappChannelUrl,
+          whatsappWebhookUrl,
+          whatsappAutoBroadcast,
+          batchDigestIntervalMins: Number(batchDigestIntervalMins),
         }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Could not save admin settings");
+      toast.success("Model & Multi-Channel Alert settings updated!");
       await refresh();
     } catch (err: unknown) {
       setError(errorText(err, "Could not save admin settings"));
@@ -782,6 +818,32 @@ export default function AdminPanel() {
                   </div>
                 </div>
 
+                <div className="grid grid-cols-2 gap-3 text-xs">
+                  <div>
+                    <label className="block text-[10px] text-muted mb-1">Medium Impact Floor (%)</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="0.1"
+                      max="5"
+                      value={mediumThreshold}
+                      onChange={(e) => setMediumThreshold(e.target.value)}
+                      className="w-full rounded-lg border border-card-border bg-background px-3 py-1.5 text-xs text-foreground"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-muted mb-1">Batch Digest Interval (mins)</label>
+                    <input
+                      type="number"
+                      min="5"
+                      max="1440"
+                      value={batchDigestIntervalMins}
+                      onChange={(e) => setBatchDigestIntervalMins(e.target.value)}
+                      className="w-full rounded-lg border border-card-border bg-background px-3 py-1.5 text-xs text-foreground"
+                    />
+                  </div>
+                </div>
+
                 <div className="p-3 rounded-lg bg-background border border-card-border space-y-2 text-xs">
                   <label className="flex items-center gap-2 cursor-pointer font-medium text-foreground">
                     <input 
@@ -802,12 +864,68 @@ export default function AdminPanel() {
                   />
                 </div>
 
+                {/* Official WhatsApp Channel Governance */}
+                <div className="p-3.5 rounded-lg bg-emerald-500/5 border border-emerald-500/25 space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-foreground flex items-center gap-1.5">
+                      <MessageSquare className="w-3.5 h-3.5 text-emerald-500" />
+                      WhatsApp Official Channel Rules
+                    </span>
+                    <span className="text-[10px] font-bold text-emerald-500">
+                      {data?.verifiedWhatsappUsers ?? 0} verified users
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap gap-4">
+                    <label className="flex items-center gap-2 cursor-pointer text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={whatsappChannelEnabled}
+                        onChange={(e) => setWhatsappChannelEnabled(e.target.checked)}
+                        className="accent-emerald-500 cursor-pointer"
+                      />
+                      <span>Enable WhatsApp Channel</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={whatsappAutoBroadcast}
+                        onChange={(e) => setWhatsappAutoBroadcast(e.target.checked)}
+                        className="accent-emerald-500 cursor-pointer"
+                      />
+                      <span>Auto-Broadcast BTC Signals</span>
+                    </label>
+                  </div>
+
+                  <input
+                    type="text"
+                    value={whatsappChannelName}
+                    onChange={(e) => setWhatsappChannelName(e.target.value)}
+                    placeholder="FinTrack Official BTC Signals"
+                    className="w-full rounded-lg border border-card-border bg-card px-3 py-1.5 text-xs text-foreground outline-none focus:border-emerald-500"
+                  />
+                  <input
+                    type="url"
+                    value={whatsappChannelUrl}
+                    onChange={(e) => setWhatsappChannelUrl(e.target.value)}
+                    placeholder="https://whatsapp.com/channel/..."
+                    className="w-full rounded-lg border border-card-border bg-card px-3 py-1.5 text-xs text-foreground outline-none focus:border-emerald-500"
+                  />
+                  <input
+                    type="url"
+                    value={whatsappWebhookUrl}
+                    onChange={(e) => setWhatsappWebhookUrl(e.target.value)}
+                    placeholder="Optional Bot/Cloud Webhook URL (https://...)"
+                    className="w-full rounded-lg border border-card-border bg-card px-3 py-1.5 text-xs text-foreground outline-none focus:border-emerald-500"
+                  />
+                </div>
+
                 <button 
                   type="submit"
                   disabled={savingThreshold} 
                   className="w-full py-2.5 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-hover transition-colors disabled:opacity-50 cursor-pointer shadow-sm"
                 >
-                  {savingThreshold ? "Saving settings…" : "Apply Model Parameters"}
+                  {savingThreshold ? "Saving settings…" : "Apply Model & Notification Parameters"}
                 </button>
               </form>
 
@@ -870,6 +988,40 @@ export default function AdminPanel() {
               </span>
             </div>
           </div>
+
+          {/* WhatsApp Autonomous Channel Broadcast Logs */}
+          <section className={`${card} p-5 shadow-sm`}>
+            <div className="flex items-center justify-between mb-4 border-b border-card-border pb-3">
+              <div className="flex items-center gap-2">
+                <MessageSquare className="h-4 w-4 text-emerald-500" />
+                <h2 className="text-sm font-bold text-foreground">Autonomous WhatsApp Channel Broadcasts</h2>
+              </div>
+              <span className="text-xs text-muted">{(data?.whatsappBroadcasts || []).length} recent signals</span>
+            </div>
+
+            <div className="space-y-3">
+              {(data?.whatsappBroadcasts || []).length > 0 ? (
+                data?.whatsappBroadcasts?.map((b) => (
+                  <div key={b._id} className="p-3 rounded-lg bg-background border border-card-border space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-bold text-foreground truncate">{b.title}</span>
+                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                        b.webhookDelivered
+                          ? "bg-emerald-500/10 text-emerald-500"
+                          : "bg-blue-500/10 text-blue-500"
+                      }`}>
+                        {b.webhookDelivered ? "Webhook Dispatched" : "Channel Queued"}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-muted font-mono whitespace-pre-line line-clamp-3">{b.message}</p>
+                    <p className="text-[10px] text-muted/70">{new Date(b.createdAt).toLocaleString()}</p>
+                  </div>
+                ))
+              ) : (
+                <p className="py-4 text-center text-xs text-muted">No WhatsApp broadcasts logged yet.</p>
+              )}
+            </div>
+          </section>
 
           {/* Activity Logs Table */}
           <section className={`${card} p-5 shadow-sm`}>

@@ -97,3 +97,75 @@ export const send2FACodeEmail = async (email: string, code: string) => {
     `,
   });
 };
+
+export interface AlertEmailPayload {
+  title: string;
+  source?: string;
+  link?: string;
+  sentiment?: string;
+  confidence?: number;
+  predictedDirection?: string;
+  estimatedPriceChangePct?: string;
+  impactLevel?: string;
+}
+
+export interface AlertContentOptions {
+  includeHeadline?: boolean;
+  includeSentiment?: boolean;
+  includePredictedImpact?: boolean;
+  includeConfidence?: boolean;
+}
+
+export const sendNewsAlertEmail = async (
+  email: string,
+  alerts: AlertEmailPayload[],
+  options: AlertContentOptions = {},
+  subjectOverride?: string
+) => {
+  if (!emailUser || !emailPass) {
+    throw new Error("SMTP email credentials are not configured");
+  }
+
+  const includeHeadline = options.includeHeadline !== false;
+  const includeSentiment = options.includeSentiment !== false;
+  const includePredictedImpact = options.includePredictedImpact !== false;
+  const includeConfidence = options.includeConfidence !== false;
+
+  const baseUrl = process.env.NEXTAUTH_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "http://localhost:3000");
+
+  const rowsHtml = alerts.slice(0, 10).map((alert) => {
+    const isBull = (alert.predictedDirection || "").toUpperCase() === "BULLISH";
+    const isBear = (alert.predictedDirection || "").toUpperCase() === "BEARISH";
+    const dirColor = isBull ? "#10B981" : isBear ? "#EF4444" : "#64748B";
+    return `
+      <div style="padding: 14px; border: 1px solid #e2e8f0; border-radius: 8px; margin-bottom: 12px; background: #f8fafc;">
+        <div style="font-size: 11px; font-weight: bold; color: #F97316; margin-bottom: 4px;">
+          ${alert.impactLevel || "HIGH IMPACT"} • ${alert.source || "FinTrack News"}
+        </div>
+        ${includeHeadline ? `<div style="font-size: 15px; font-weight: bold; color: #0f172a; margin-bottom: 8px;">${alert.title}</div>` : ""}
+        <div style="font-size: 12px; color: #334155;">
+          ${includeSentiment ? `<span style="margin-right: 12px;">Sentiment: <strong>${alert.sentiment || "NEUTRAL"}</strong></span>` : ""}
+          ${includePredictedImpact ? `<span style="margin-right: 12px; color: ${dirColor};">Predicted Impact: <strong>${alert.predictedDirection || "NEUTRAL"} (${alert.estimatedPriceChangePct || "0.00%"})</strong></span>` : ""}
+          ${includeConfidence && alert.confidence ? `<span>Confidence: <strong>${alert.confidence}%</strong></span>` : ""}
+        </div>
+        ${alert.link ? `<div style="margin-top: 8px;"><a href="${alert.link}" style="font-size: 12px; color: #2563eb; text-decoration: none;">Read full article →</a></div>` : ""}
+      </div>
+    `;
+  }).join("");
+
+  await transporter.sendMail({
+    from: `"FinTrack Alerts" <${emailUser}>`,
+    to: email,
+    subject: subjectOverride || `FinTrack Alert: ${alerts.length} Market Impact Signal${alerts.length > 1 ? "s" : ""}`,
+    html: `
+      <div style="font-family: Arial, sans-serif; max-width: 640px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff;">
+        <h2 style="color: #F97316; margin-top: 0;">FinTrack Market Intelligence Alert</h2>
+        <p style="color: #475569; font-size: 13px;">Prioritized Bitcoin & Global Financial News Signals matching your alert preferences:</p>
+        ${rowsHtml}
+        <div style="margin-top: 20px; text-align: center;">
+          <a href="${baseUrl}/dashboard/alerts" style="display: inline-block; background-color: #F97316; color: white; padding: 10px 20px; text-decoration: none; border-radius: 6px; font-weight: bold; font-size: 13px;">Open Alerts Console</a>
+        </div>
+      </div>
+    `,
+  });
+};
