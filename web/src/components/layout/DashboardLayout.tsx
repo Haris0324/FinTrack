@@ -14,6 +14,18 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const router = useRouter();
   const pathname = usePathname();
   const isBitcoinTradingPage = pathname?.startsWith("/dashboard/trade") || pathname?.startsWith("/dashboard/bitcoin-quote");
+  const PAGE_TITLES: Array<[string, string]> = [
+    ["/dashboard/sentiment", "Sentiment Analysis"],
+    ["/dashboard/history", "Historical Patterns"],
+    ["/dashboard/alerts", "Predictions & Alerts"],
+    ["/dashboard/track-record", "Model Track Record"],
+    ["/dashboard/watchlist", "Watchlist & Targets"],
+    ["/dashboard/saved", "Saved News"],
+    ["/dashboard/paper-trading", "Paper Trading"],
+    ["/dashboard/exchange", "Exchange Account"],
+    ["/dashboard/settings", "Settings"],
+  ];
+  const pageTitle = PAGE_TITLES.find(([p]) => pathname?.startsWith(p))?.[1] || "Overview";
 
   useEffect(() => {
     if (status === "unauthenticated") {
@@ -52,7 +64,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                   <span className="text-muted">/</span>
                   <span>Bitcoin Trading</span>
                 </>
-              ) : "Overview"}
+              ) : pageTitle}
             </h2>
           </div>
           <HeaderActions />
