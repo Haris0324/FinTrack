@@ -23,6 +23,7 @@ export async function PUT(request: Request) {
       whatsappWebhookUrl,
       whatsappAutoBroadcast,
       batchDigestIntervalMins,
+      priceAlertThresholdPct,
     } = body as Record<string, unknown>;
 
     if (
@@ -65,7 +66,7 @@ export async function PUT(request: Request) {
     const waUrl =
       typeof whatsappChannelUrl === "string" && whatsappChannelUrl.trim()
         ? whatsappChannelUrl.trim()
-        : "https://whatsapp.com/channel/0029VbFinTrackSignals";
+        : "";
     const waWebhook =
       typeof whatsappWebhookUrl === "string" ? whatsappWebhookUrl.trim() : "";
 
@@ -90,6 +91,14 @@ export async function PUT(request: Request) {
         ? Math.round(batchDigestIntervalMins)
         : 60;
 
+    const priceAlertPct =
+      typeof priceAlertThresholdPct === "number" &&
+      Number.isFinite(priceAlertThresholdPct) &&
+      priceAlertThresholdPct >= 0.5 &&
+      priceAlertThresholdPct <= 20
+        ? priceAlertThresholdPct
+        : 3;
+
     await connectToDatabase();
     const db = mongoose.connection.db;
     if (!db) throw new Error("Database unavailable");
@@ -108,6 +117,7 @@ export async function PUT(request: Request) {
           whatsappWebhookUrl: waWebhook,
           whatsappAutoBroadcast: waAuto,
           batchDigestIntervalMins: batchMins,
+          priceAlertThresholdPct: priceAlertPct,
           updatedAt: new Date(),
           updatedBy: session?.user?.email ?? "",
         },

@@ -42,6 +42,21 @@ const UserSchema = new mongoose.Schema({
     type: Boolean,
     default: false,
   },
+  // How phoneVerified was established: 'whatsapp_otp' (code delivered over
+  // WhatsApp, proves the number has WhatsApp and belongs to the user) or
+  // 'format_only' (no WhatsApp provider configured; E.164 format checks only).
+  phoneVerificationMethod: {
+    type: String,
+    enum: ['whatsapp_otp', 'format_only', ''],
+    default: '',
+  },
+  phoneOtp: {
+    pendingPhone: { type: String, default: '' },
+    codeHash: { type: String, default: '' },
+    expiresAt: { type: Date },
+    attempts: { type: Number, default: 0 },
+    sentAt: { type: [Date], default: [] },
+  },
   whatsappOptIn: {
     type: Boolean,
     default: false,
@@ -52,6 +67,14 @@ const UserSchema = new mongoose.Schema({
   pushSubscription: {
     type: mongoose.Schema.Types.Mixed,
     default: null,
+  },
+  // One entry per browser/device that enabled Web Push (endpoint + keys).
+  pushSubscriptions: {
+    type: [mongoose.Schema.Types.Mixed],
+    default: [],
+  },
+  lastDigestSentAt: {
+    type: Date,
   },
   notificationPreferences: {
     impactLevels: {
@@ -88,6 +111,12 @@ const UserSchema = new mongoose.Schema({
       start: { type: String, default: '22:00' },
       end: { type: String, default: '07:00' },
       allowCriticalOverride: { type: Boolean, default: true },
+      timezone: { type: String, default: 'UTC' },
+    },
+    // Headlines containing any of these words always alert the user (watchlist).
+    watchKeywords: {
+      type: [String],
+      default: [],
     },
     contentConfig: {
       includeHeadline: { type: Boolean, default: true },

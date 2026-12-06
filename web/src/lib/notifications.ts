@@ -37,7 +37,11 @@ export interface NotificationPreferences {
     start: string;
     end: string;
     allowCriticalOverride: boolean;
+    /** IANA zone the start/end times are expressed in, e.g. "Asia/Karachi". */
+    timezone: string;
   };
+  /** Headlines containing any of these words always alert (bypass topic/impact filters). */
+  watchKeywords: string[];
   contentConfig: {
     includeHeadline: boolean;
     includeSentiment: boolean;
@@ -69,7 +73,9 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
     start: '22:00',
     end: '07:00',
     allowCriticalOverride: true,
+    timezone: 'UTC',
   },
+  watchKeywords: [],
   contentConfig: {
     includeHeadline: true,
     includeSentiment: true,
@@ -116,7 +122,9 @@ export function mergeNotificationPreferences(
       end: src.quietHours?.end || def.quietHours.end,
       allowCriticalOverride:
         src.quietHours?.allowCriticalOverride ?? def.quietHours.allowCriticalOverride,
+      timezone: isValidTimeZone(src.quietHours?.timezone) ? (src.quietHours?.timezone as string) : def.quietHours.timezone,
     },
+    watchKeywords: sanitizeWatchKeywords(src.watchKeywords),
     contentConfig: {
       includeHeadline: src.contentConfig?.includeHeadline ?? def.contentConfig.includeHeadline,
       includeSentiment: src.contentConfig?.includeSentiment ?? def.contentConfig.includeSentiment,
@@ -169,14 +177,39 @@ export function classifyImpactTier(
   return 'LOW IMPACT';
 }
 
-export function isWithinQuietHours(quietHours: NotificationPreferences['quietHours']): boolean {
+export function isValidTimeZone(tz?: string | null): boolean {
+  if (!tz || typeof tz !== 'string' || tz.length > 64) return false;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Minutes since local midnight in the given IANA zone. */
+export function minutesInZone(date: Date, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: isValidTimeZone(timeZone) ? timeZone : 'UTC',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date);
+  const h = Number(parts.find((p) => p.type === 'hour')?.value || 0);
+  const m = Number(parts.find((p) => p.type === 'minute')?.value || 0);
+  return h * 60 + m;
+}
+
+export function isWithinQuietHours(
+  quietHours: NotificationPreferences['quietHours'],
+  now: Date = new Date()
+): boolean {
   if (!quietHours?.enabled) return false;
-  const now = new Date();
   const [sh, sm] = (quietHours.start || '22:00').split(':').map(Number);
   const [eh, em] = (quietHours.end || '07:00').split(':').map(Number);
   if ([sh, sm, eh, em].some((v) => Number.isNaN(v))) return false;
 
-  const nowMins = now.getHours() * 60 + now.getMinutes();
+  const nowMins = minutesInZone(now, quietHours.timezone || 'UTC');
   const startMins = sh * 60 + sm;
   const endMins = eh * 60 + em;
 
@@ -253,4 +286,47 @@ export async function dispatchWhatsAppWebhook(
     console.warn('WhatsApp webhook dispatch error:', err);
     return false;
   }
+}
+
+/**
+ * Confidence shown on alerts: probability (%) of the XGBoost-predicted direction,
+ * falling back to the FinBERT score. Mirrors prediction_confidence() in
+ * data_pipeline/notifier.py so web and pipeline alerts agree.
+ */
+export function predictionConfidence(article: {
+  direction_probabilities?: Record<string, unknown> | null;
+  score?: unknown;
+}): number {
+  const vals = Object.values(article.direction_probabilities || {}).filter(
+    (v): v is number => typeof v === 'number' && Number.isFinite(v)
+  );
+  if (vals.length) {
+    const top = Math.max(...vals);
+    return Math.round(top <= 1 ? top * 100 : top);
+  }
+  const raw = typeof article.score === 'number' ? article.score : parseFloat(String(article.score ?? '0.8')) || 0.8;
+  return Math.round(raw <= 1 ? raw * 100 : raw);
+}
+
+export function sanitizeWatchKeywords(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of input) {
+    const k = String(raw ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    if (k.length < 2 || seen.has(k.toLowerCase())) continue;
+    seen.add(k.toLowerCase());
+    out.push(k);
+    if (out.length >= 20) break;
+  }
+  return out;
+}
+
+/** Whole-word, case-insensitive keyword match; returns the first matching keyword. */
+export function matchWatchKeyword(title: string, keywords: string[]): string | null {
+  for (const k of keywords) {
+    const escaped = k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`(^|[^A-Za-z0-9])${escaped}($|[^A-Za-z0-9])`, 'i').test(title)) return k;
+  }
+  return null;
 }

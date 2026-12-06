@@ -7,12 +7,12 @@ const features = [
   {
     icon: <Globe className="w-5 h-5 text-primary" />,
     title: "Real-Time News Scraping",
-    description: "Continuously collect global financial and crypto news from 10+ RSS feeds and sources"
+    description: "Continuously collect global financial and crypto news from curated RSS feeds every 5 minutes"
   },
   {
     icon: <Brain className="w-5 h-5 text-primary" />,
     title: "AI Sentiment Analysis",
-    description: "Advanced FinBERT model analyzes sentiment and predicts market impact with 80% accuracy"
+    description: "A fine-tuned FinBERT model scores every headline and an XGBoost engine estimates its 3-hour BTC impact, with every prediction verified against the real price"
   },
   {
     icon: <LineChart className="w-5 h-5 text-primary" />,

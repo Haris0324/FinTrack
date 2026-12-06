@@ -1,16 +1,25 @@
 {
-  "version": "news_v2",
-  "feature_type": "news_derived_finbert",
-  "direction_accuracy": 0.5934,
-  "impact_accuracy": 0.7165,
-  "n_features": 26,
-  "n_train_samples": 64835,
-  "direction_threshold": 0.5,
+  "version": "v3_revised_event_dataset",
+  "feature_type": "revised_event_dataset_tfidf_finbert_market",
+  "direction_accuracy": 0.6229,
+  "direction_majority_baseline": 0.7874,
+  "direction_balanced_accuracy": 0.4117,
+  "updown_accuracy": 0.4565,
+  "impact_accuracy": 0.6358,
+  "n_features": 4150,
+  "n_train_samples": 305636,
+  "n_test_samples": 65209,
+  "test_range": [
+    "2024-12-13 17:42:42+00:00",
+    "2026-12-04 20:39:45+00:00"
+  ],
+  "trained_at_utc": "2026-12-06T07:39:31.086186+00:00",
+  "direction_threshold": 1.0,
   "high_impact_threshold": 2.0,
   "target_classes": {
     "0": "BEARISH",
     "1": "NEUTRAL",
     "2": "BULLISH"
   },
-  "status": "trained_on_news_features"
+  "status": "trained_on_revised_event_dataset"
 }

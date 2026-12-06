@@ -99,10 +99,16 @@ export default function SentimentAnalysis() {
                 {loading ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin mx-auto mt-1" />
                 ) : (
-                  `${metrics?.directionAccuracy || metrics?.modelAccuracy || 59.3}%`
+                  (metrics?.directionAccuracy || metrics?.modelAccuracy) ? `${metrics?.directionAccuracy || metrics?.modelAccuracy}%` : "—"
                 )}
               </p>
             </div>
+            {metrics?.directionBaseline ? (
+              <div className="px-4 py-2 rounded-xl bg-card border border-card-border text-center" title="Accuracy of always predicting NEUTRAL on the same test set">
+                <p className="text-[10px] font-medium text-muted mb-0.5">Always-Neutral Baseline</p>
+                <p className="text-sm font-bold text-foreground">{metrics.directionBaseline}%</p>
+              </div>
+            ) : null}
             {metrics?.impactAccuracy && (
               <div className="hidden sm:block px-3 py-2 rounded-xl bg-card border border-card-border text-center">
                 <p className="text-[10px] font-medium text-muted mb-0.5">Impact Detection</p>

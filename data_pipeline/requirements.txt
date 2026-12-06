@@ -7,3 +7,13 @@ Flask==3.0.3
 APScheduler==3.10.4
 gunicorn==21.2.0
 nltk==3.8.1
+pywebpush==2.0.3
+# XGBoost v3 live inference (xgboost_engine/predict_v3.py). Versions match the Colab
+# training run: feature_pipeline_v3.joblib was pickled with scikit-learn 1.6.1 and the
+# model files were saved by xgboost 3.4.1. Needs Python 3.12 (see data_pipeline/.python-version).
+numpy>=1.26,<2.3
+pandas>=2.2,<3
+scipy>=1.11,<1.16
+scikit-learn==1.6.1
+xgboost>=3.4.1,<4
+joblib>=1.3

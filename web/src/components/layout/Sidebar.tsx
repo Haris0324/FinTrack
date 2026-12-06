@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { LayoutDashboard, History, Bell, Settings, ArrowLeftRight } from "lucide-react";
+import { LayoutDashboard, History, Bell, ArrowLeftRight, Link2, Gauge, ShieldCheck, Crosshair, FlaskConical, Target, Bookmark } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { usePathname } from "next/navigation";
 
@@ -11,15 +11,20 @@ export default function Sidebar({ isOpen, setIsOpen }: { isOpen?: boolean, setIs
 
   const navItems = [
     { icon: <LayoutDashboard className="w-5 h-5" />, label: "Dashboard", href: "/dashboard" },
-    { icon: <Settings className="w-5 h-5" />, label: "Sentiment Analysis", href: "/dashboard/sentiment" },
+    { icon: <Gauge className="w-5 h-5" />, label: "Sentiment Analysis", href: "/dashboard/sentiment" },
     { icon: <History className="w-5 h-5" />, label: "Historical Patterns", href: "/dashboard/history" },
     { icon: <Bell className="w-5 h-5" />, label: "Predictions & Alerts", href: "/dashboard/alerts" },
+    { icon: <Target className="w-5 h-5" />, label: "Model Track Record", href: "/dashboard/track-record" },
+    { icon: <Crosshair className="w-5 h-5" />, label: "Watchlist & Targets", href: "/dashboard/watchlist" },
+    { icon: <Bookmark className="w-5 h-5" />, label: "Saved News", href: "/dashboard/saved" },
+    { icon: <FlaskConical className="w-5 h-5" />, label: "Paper Trading", href: "/dashboard/paper-trading" },
   ];
 
   navItems.push({ icon: <ArrowLeftRight className="w-5 h-5" />, label: "Bitcoin Trading", href: "/dashboard/trade" });
+  navItems.push({ icon: <Link2 className="w-5 h-5" />, label: "Exchange Account", href: "/dashboard/exchange" });
 
   if (session?.user && (session.user as any).role === "admin") {
-    navItems.push({ icon: <Settings className="w-5 h-5" />, label: "Admin Panel", href: "/admin" });
+    navItems.push({ icon: <ShieldCheck className="w-5 h-5" />, label: "Admin Panel", href: "/admin" });
   }
 
   return (
@@ -35,8 +40,8 @@ export default function Sidebar({ isOpen, setIsOpen }: { isOpen?: boolean, setIs
       <aside className={`w-64 h-screen border-r border-card-border bg-background flex flex-col fixed left-0 top-0 z-50 transition-transform duration-300 ease-in-out ${
         isOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
       }`}>
-      <div className="p-6">
-        <Link href="/dashboard" className="flex items-center gap-3 mb-10 group">
+      <div className="flex min-h-0 flex-1 flex-col p-6 pb-3">
+        <Link href="/dashboard" className="flex items-center gap-3 mb-6 group shrink-0">
           <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary via-orange-500 to-danger flex items-center justify-center text-white font-bold text-xl shadow-lg shadow-primary/20 transition-transform group-hover:scale-105 duration-300">
             F
           </div>
@@ -46,7 +51,7 @@ export default function Sidebar({ isOpen, setIsOpen }: { isOpen?: boolean, setIs
           </div>
         </Link>
 
-        <nav className="space-y-2">
+        <nav className="-mr-3 min-h-0 flex-1 space-y-1 overflow-y-auto pr-3">
           {navItems.map((item, i) => {
             // For dashboard, we only want exact match to avoid matching /dashboard/history too.
             // For others, we can match startsWith or exact.
@@ -60,7 +65,7 @@ export default function Sidebar({ isOpen, setIsOpen }: { isOpen?: boolean, setIs
                 key={i}
                 href={item.href}
                 onClick={() => setIsOpen?.(false)}
-                className={`flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-medium transition-colors ${
+                className={`flex items-center gap-3 px-4 py-2.5 rounded-lg text-sm font-medium transition-colors ${
                   isActive 
                     ? "bg-primary text-white" 
                     : "text-muted hover:bg-card hover:text-foreground"
@@ -74,7 +79,7 @@ export default function Sidebar({ isOpen, setIsOpen }: { isOpen?: boolean, setIs
         </nav>
       </div>
 
-      <div className="mt-auto p-6 border-t border-card-border">
+      <div className="shrink-0 p-6 border-t border-card-border">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-full bg-card border border-card-border flex items-center justify-center overflow-hidden">
             <img 

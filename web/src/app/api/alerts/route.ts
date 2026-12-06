@@ -6,6 +6,13 @@ import User from '@/models/User';
 import AlertNotification from '@/models/AlertNotification';
 import ActivityLog from '@/models/ActivityLog';
 import mongoose from 'mongoose';
+import { getLiveBtcPrice } from '@/lib/btc-price';
+import {
+  getWhatsAppChannelInfo,
+  postToWhatsAppChannel,
+  whatsappChannelConfigured,
+} from '@/lib/whatsapp-provider';
+import { sendWebPush, userPushSubscriptions, webPushConfigured } from '@/lib/web-push-server';
 import {
   classifyImpactTier,
   detectArticleTopic,
@@ -13,6 +20,8 @@ import {
   formatWhatsAppPredictionMessage,
   isWithinQuietHours,
   mergeNotificationPreferences,
+  predictionConfidence,
+  matchWatchKeyword,
 } from '@/lib/notifications';
 import { sendNewsAlertEmail } from '@/lib/email';
 import { headers } from 'next/headers';
@@ -20,18 +29,10 @@ import { headers } from 'next/headers';
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
-async function fetchLiveBtcPriceSafe(): Promise<number> {
-  try {
-    const res = await fetch('https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT', {
-      cache: 'no-store',
-      signal: AbortSignal.timeout(3000),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      if (data?.price) return parseFloat(data.price);
-    }
-  } catch {}
-  return 84500;
+async function fetchLiveBtcPriceSafe(fallbackFromNews?: number | null): Promise<number | null> {
+  const live = await getLiveBtcPrice();
+  if (live) return live.price;
+  return typeof fallbackFromNews === 'number' && fallbackFromNews > 0 ? fallbackFromNews : null;
 }
 
 export async function GET(req: Request) {
@@ -92,12 +93,10 @@ export async function GET(req: Request) {
       const artId = String(article._id);
       if (existingArticleIds.has(artId)) continue;
 
-      const rawScore =
-        typeof article.score === 'number'
-          ? article.score
-          : parseFloat(String(article.score || '0.80'));
-      const confidencePct = Math.round(rawScore > 1 ? rawScore : rawScore * 100);
-      if (confidencePct < prefs.minConfidence) continue;
+      const confidencePct = predictionConfidence(article as { direction_probabilities?: Record<string, unknown>; score?: unknown });
+      // Watchlist keywords always alert, regardless of confidence / impact / topic filters.
+      const watchHit = matchWatchKeyword(String(article.title || ''), prefs.watchKeywords);
+      if (!watchHit && confidencePct < prefs.minConfidence) continue;
 
       const impactTier = classifyImpactTier(
         article.impact,
@@ -107,15 +106,16 @@ export async function GET(req: Request) {
       );
 
       // Respect user impact-level toggles
-      if (impactTier === 'HIGH IMPACT' && !prefs.impactLevels.high) continue;
-      if (impactTier === 'MEDIUM IMPACT' && !prefs.impactLevels.medium) continue;
-      if (impactTier === 'LOW IMPACT' && !prefs.impactLevels.low) continue;
+      if (!watchHit && impactTier === 'HIGH IMPACT' && !prefs.impactLevels.high) continue;
+      if (!watchHit && impactTier === 'MEDIUM IMPACT' && !prefs.impactLevels.medium) continue;
+      if (!watchHit && impactTier === 'LOW IMPACT' && !prefs.impactLevels.low) continue;
 
       const topic = detectArticleTopic(
         article.title || '',
         Array.isArray(article.entities) ? article.entities : []
       );
       if (
+        !watchHit &&
         prefs.monitoredTopics.length > 0 &&
         !prefs.monitoredTopics.some((t) => t.toLowerCase() === topic.toLowerCase()) &&
         topic !== 'Bitcoin'
@@ -148,12 +148,10 @@ export async function GET(req: Request) {
         deliveryMode = 'batched';
       }
 
-      const channelsDispatched: string[] = [];
-      if (prefs.channels.webPush) channelsDispatched.push('web_push');
-      if (prefs.channels.email) channelsDispatched.push('email');
-      if (prefs.channels.whatsapp && hasVerifiedPhone && impactTier === 'HIGH IMPACT') {
-        channelsDispatched.push('whatsapp');
-      }
+      // Alerts created here are in-app only; the pipeline (Render) delivers
+      // push / e-mail / WhatsApp Channel and digests, and records each channel
+      // in channelsDispatched only after it was actually delivered.
+      const channelsDispatched: string[] = ['in_app'];
 
       const alertPayload = {
         userId,
@@ -168,6 +166,7 @@ export async function GET(req: Request) {
         impactLevel: impactTier,
         priority,
         topic,
+        watchKeyword: watchHit || '',
         channelsDispatched,
         deliveryMode,
         digestSent: deliveryMode === 'immediate',
@@ -273,56 +272,70 @@ export async function GET(req: Request) {
     });
 
     // 4. Live BTC Price & Prediction Trajectory Series
-    const liveBtcPrice = await fetchLiveBtcPriceSafe();
-    const latestPredArt =
-      recentNews.find((n) => n.predicted_direction && n.estimated_price_change_pct) ||
-      recentNews[0];
-    const latestMoveFloat = latestPredArt
-      ? parseFloat(
-          String(latestPredArt.estimated_price_change_pct || '+1.25%').replace('%', '').replace('+', '')
-        ) || 1.25
-      : 1.25;
-    const latestMoveSign =
-      String(latestPredArt?.estimated_price_change_pct || '').startsWith('-') ||
-      latestPredArt?.predicted_direction === 'BEARISH'
-        ? -Math.abs(latestMoveFloat)
-        : Math.abs(latestMoveFloat);
+    const newsPrice = Number(
+      recentNews.find((n: any) => typeof n.price_at_news === 'number' && n.price_at_news > 0)?.price_at_news
+    );
+    const liveBtcPrice = (await fetchLiveBtcPriceSafe(Number.isFinite(newsPrice) ? newsPrice : null)) ?? 0;
+    // Market outlook per horizon = confidence-weighted mean of the model's own signed 3h estimates
+    // published in that window (live feed + verified history). No fixed multipliers or defaults:
+    // a horizon without predictions returns null.
+    const parsePct = (v: unknown, dir?: string): number | null => {
+      if (dir === 'NEUTRAL') return 0;
+      const n = parseFloat(String(v ?? '').replace('%', ''));
+      if (!Number.isFinite(n)) return null;
+      return dir === 'BEARISH' ? -Math.abs(n) : dir === 'BULLISH' ? Math.abs(n) : n;
+    };
+    const signals: Array<{ t: number; pct: number; w: number; id: string }> = [];
+    for (const n of recentNews as any[]) {
+      const pct = parsePct(n.estimated_price_change_pct, n.predicted_direction);
+      if (pct === null || !n.predicted_direction) continue;
+      const probs = Object.values(n.direction_probabilities || {}).filter((v): v is number => typeof v === 'number');
+      const conf = probs.length ? Math.max(...probs) : 0.5;
+      signals.push({ t: new Date(n.published_at || n.scraped_at || Date.now()).getTime(), pct, w: conf <= 1 ? conf : conf / 100, id: String(n._id) });
+    }
+    const seen = new Set(signals.map((s) => s.id));
+    const history = await db
+      .collection('prediction_outcomes')
+      .find({ publishedAt: { $gte: new Date(Date.now() - 7 * 86400000) } }, { projection: { articleId: 1, estimatedChangePct: 1, predicted: 1, confidence: 1, publishedAt: 1 } })
+      .limit(5000)
+      .toArray();
+    for (const o of history as any[]) {
+      if (seen.has(String(o.articleId))) continue;
+      const pct = parsePct(o.estimatedChangePct, o.predicted);
+      if (pct === null || !o.predicted) continue;
+      signals.push({ t: new Date(o.publishedAt).getTime(), pct, w: typeof o.confidence === 'number' ? o.confidence / 100 : 0.5, id: String(o.articleId) });
+    }
+    const outlook = (hours: number): number | null => {
+      const since = Date.now() - hours * 3600000;
+      const rows = signals.filter((s) => s.t >= since);
+      const wsum = rows.reduce((a, s) => a + s.w, 0);
+      return rows.length && wsum > 0 ? Math.round((rows.reduce((a, s) => a + s.pct * s.w, 0) / wsum) * 1000) / 1000 : null;
+    };
+    const move24 = outlook(24);
+    const move48 = outlook(48);
+    const move7d = outlook(24 * 7);
 
     const avgConfidence =
-      confidenceItems > 0 ? Math.round(confidenceSum / confidenceItems) : 84;
+      confidenceItems > 0 ? Math.round(confidenceSum / confidenceItems) : 0;
 
     const pNow = Math.round(liveBtcPrice);
-    const step24 = pNow * (1 + latestMoveSign / 100);
-    const step48 = pNow * (1 + (latestMoveSign * 1.45) / 100);
-    const step7d = pNow * (1 + (latestMoveSign * 2.15) / 100);
+    const target = (m: number | null) => (m === null || !pNow ? null : Math.round(pNow * (1 + m / 100)));
+    const step24 = target(move24);
+    const step48 = target(move48);
+    const step7d = target(move7d);
+    const path = (end: number | null, labels: string[]) =>
+      end === null ? [] : labels.map((time, i) => ({ time, price: Math.round(pNow + ((end - pNow) * i) / (labels.length - 1)) }));
 
     const predictionSeries = {
-      '24h': [
-        { time: 'Now', price: pNow },
-        { time: '1h', price: Math.round(pNow + (step24 - pNow) * 0.2) },
-        { time: '4h', price: Math.round(pNow + (step24 - pNow) * 0.45) },
-        { time: '12h', price: Math.round(pNow + (step24 - pNow) * 0.75) },
-        { time: '24h', price: Math.round(step24) },
-      ],
-      '48h': [
-        { time: 'Now', price: pNow },
-        { time: '6h', price: Math.round(pNow + (step48 - pNow) * 0.25) },
-        { time: '18h', price: Math.round(pNow + (step48 - pNow) * 0.55) },
-        { time: '36h', price: Math.round(pNow + (step48 - pNow) * 0.82) },
-        { time: '48h', price: Math.round(step48) },
-      ],
-      '7d': [
-        { time: 'Now', price: pNow },
-        { time: '1d', price: Math.round(step24) },
-        { time: '3d', price: Math.round(pNow + (step7d - pNow) * 0.55) },
-        { time: '5d', price: Math.round(pNow + (step7d - pNow) * 0.82) },
-        { time: '7d', price: Math.round(step7d) },
-      ],
+      '24h': path(step24, ['Now', '6h', '12h', '18h', '24h']),
+      '48h': path(step48, ['Now', '12h', '24h', '36h', '48h']),
+      '7d': path(step7d, ['Now', '2d', '3d', '5d', '7d']),
     };
+    const latestMoveSign = move24;
 
     const avgResponseSec = pipelineRuntime?.durationMs
       ? `${(pipelineRuntime.durationMs / 1000).toFixed(1)}s`
-      : '2.1s';
+      : 'n/a';
 
     const overallSentiment =
       bullishCount > bearishCount
@@ -337,10 +350,13 @@ export async function GET(req: Request) {
         alerts: alerts.map((a: any) => ({ ...a, _id: String(a._id) })),
         stats: {
           liveBtcPrice: pNow,
-          prediction24hPct: `${latestMoveSign >= 0 ? '+' : ''}${latestMoveSign.toFixed(2)}%`,
-          targetPrice24h: Math.round(step24),
-          targetPrice48h: Math.round(step48),
-          targetPrice7d: Math.round(step7d),
+          prediction24hPct: latestMoveSign === null ? null : `${latestMoveSign >= 0 ? '+' : ''}${latestMoveSign.toFixed(2)}%`,
+          prediction48hPct: move48 === null ? null : `${move48 >= 0 ? '+' : ''}${move48.toFixed(2)}%`,
+          prediction7dPct: move7d === null ? null : `${move7d >= 0 ? '+' : ''}${move7d.toFixed(2)}%`,
+          outlookSignals: signals.length,
+          targetPrice24h: step24,
+          targetPrice48h: step48,
+          targetPrice7d: step7d,
           avgConfidence,
           activeAlertsCount: alerts.length,
           highImpactActiveCount,
@@ -358,10 +374,10 @@ export async function GET(req: Request) {
           whatsappOptIn: Boolean(user.whatsappOptIn),
           channelEnabled: adminConfig?.whatsappChannelEnabled ?? true,
           channelName: adminConfig?.whatsappChannelName || 'FinTrack Official BTC Signals',
-          channelUrl:
-            adminConfig?.whatsappChannelUrl ||
-            process.env.NEXT_PUBLIC_WHATSAPP_CHANNEL_URL ||
-            'https://whatsapp.com/channel/0029VbFinTrackSignals',
+          channelUrl: getWhatsAppChannelInfo(adminConfig).url,
+          autoPostReady: getWhatsAppChannelInfo(adminConfig).autoPostReady,
+          phoneVerificationMethod:
+            user.phoneVerificationMethod || (hasVerifiedPhone ? 'format_only' : ''),
         },
       },
       { headers: { 'Cache-Control': 'no-store' } }
@@ -523,6 +539,44 @@ export async function POST(req: Request) {
         priceAtAlert: await fetchLiveBtcPriceSafe(),
       };
 
+      if (channel === 'web_push') {
+        const subs = userPushSubscriptions(user);
+        if (!webPushConfigured()) {
+          return NextResponse.json(
+            { error: 'Server Web Push is not configured (set NEXT_PUBLIC_VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT).' },
+            { status: 503 }
+          );
+        }
+        if (subs.length === 0) {
+          return NextResponse.json(
+            { error: 'No browser is subscribed yet. Turn on Web Push in this browser first.' },
+            { status: 400 }
+          );
+        }
+        const r = await sendWebPush(subs, {
+          title: 'FinTrack Test Alert — HIGH IMPACT',
+          body: `${sampleAlert.title} (${sampleAlert.predictedDirection} ${sampleAlert.estimatedPriceChangePct})`,
+          url: '/dashboard/alerts',
+          tag: 'fintrack-test',
+        });
+        if (r.expired.length) {
+          await User.updateOne(
+            { _id: user._id },
+            { $pull: { pushSubscriptions: { endpoint: { $in: r.expired } } } }
+          );
+        }
+        return NextResponse.json(
+          {
+            success: r.delivered > 0,
+            delivered: r.delivered,
+            message: r.delivered
+              ? `Server push delivered to ${r.delivered} device(s).`
+              : `Push not delivered: ${r.errors[0] || 'subscription expired — re-enable Web Push'}`,
+          },
+          { status: r.delivered ? 200 : 502 }
+        );
+      }
+
       if (channel === 'whatsapp') {
         if (!hasVerifiedPhone) {
           return NextResponse.json(
@@ -536,39 +590,66 @@ export async function POST(req: Request) {
         }
 
         const formattedMsg = formatWhatsAppPredictionMessage(sampleAlert, prefs.contentConfig);
-        const webhookDelivered = adminConfig?.whatsappWebhookUrl
-          ? await dispatchWhatsAppWebhook(adminConfig.whatsappWebhookUrl, {
-              message: formattedMsg,
-              title: sampleAlert.title,
-              impactLevel: sampleAlert.impactLevel,
-              estimatedPriceChangePct: sampleAlert.estimatedPriceChangePct,
-            })
-          : false;
+        const channelInfo = getWhatsAppChannelInfo(adminConfig);
+        const isAdmin = (session.user as any).role === 'admin';
+
+        // Only administrators may publish into the official broadcast channel;
+        // regular users get the exact formatted preview of what the channel posts.
+        if (!isAdmin) {
+          return NextResponse.json({
+            success: true,
+            delivered: false,
+            previewMessage: formattedMsg,
+            channelUrl: channelInfo.url,
+            message: channelInfo.url
+              ? 'Preview of a FinTrack channel signal. Follow the channel to receive these automatically.'
+              : 'Preview generated. The administrator has not published the channel link yet.',
+          });
+        }
+
+        let delivered = false;
+        let deliveryError: string | undefined;
+        if (whatsappChannelConfigured()) {
+          const r = await postToWhatsAppChannel(`🧪 TEST SIGNAL
+
+${formattedMsg}`);
+          delivered = r.sent;
+          deliveryError = r.error;
+        } else if (adminConfig?.whatsappWebhookUrl) {
+          delivered = await dispatchWhatsAppWebhook(adminConfig.whatsappWebhookUrl, {
+            message: formattedMsg,
+            title: sampleAlert.title,
+            impactLevel: sampleAlert.impactLevel,
+            estimatedPriceChangePct: sampleAlert.estimatedPriceChangePct,
+          });
+        } else {
+          deliveryError = 'No WhatsApp provider configured (set WHAPI_TOKEN and WHATSAPP_CHANNEL_ID).';
+        }
 
         if (db) {
           await db.collection('whatsapp_broadcasts').insertOne({
             title: sampleAlert.title,
             message: formattedMsg,
-            channelName: adminConfig?.whatsappChannelName || 'FinTrack Official BTC Signals',
-            channelUrl: adminConfig?.whatsappChannelUrl || '',
+            channelName: channelInfo.name,
+            channelUrl: channelInfo.url || '',
             triggeredBy: user.email,
-            webhookDelivered,
+            isTest: true,
+            webhookDelivered: delivered,
+            deliveryError: deliveryError || null,
             createdAt: new Date(),
           });
         }
 
         return NextResponse.json({
           success: true,
-          webhookDelivered,
+          delivered,
+          webhookDelivered: delivered,
           previewMessage: formattedMsg,
-          channelUrl:
-            adminConfig?.whatsappChannelUrl ||
-            process.env.NEXT_PUBLIC_WHATSAPP_CHANNEL_URL ||
-            'https://whatsapp.com/channel/0029VbFinTrackSignals',
-          message: webhookDelivered
-            ? 'Autonomous WhatsApp Channel prediction broadcast dispatched!'
-            : 'WhatsApp prediction broadcast queued & formatted for Official Channel.',
-        });
+          channelUrl: channelInfo.url,
+          message: delivered
+            ? 'Test signal posted to the WhatsApp channel.'
+            : `Test signal not delivered: ${deliveryError || 'provider rejected the message'}`,
+        }, { status: delivered ? 200 : 502 });
       }
 
       if (channel === 'email') {

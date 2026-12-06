@@ -15,6 +15,8 @@ import {
 } from "recharts";
 import { useTheme } from "@/components/providers/ThemeProvider";
 import AdminUsersPanel from "./users-panel";
+import AdminPerformancePanel from "./performance-panel";
+import AdminEngagementPanel from "./engagement-panel";
 import TradingViewChart from "@/components/admin/TradingViewChart";
 import TradingViewGauge from "@/components/admin/TradingViewGauge";
 
@@ -51,6 +53,8 @@ type Overview = {
     whatsappWebhookUrl?: string;
     whatsappAutoBroadcast?: boolean;
     batchDigestIntervalMins?: number;
+    priceAlertThresholdPct?: number;
+    whatsappProvider?: { autoPostReady: boolean; otpVerification: boolean; url: string | null };
   };
   whatsappBroadcasts?: { _id: string; title: string; message: string; channelName?: string; webhookDelivered?: boolean; createdAt: string }[];
   verifiedWhatsappUsers?: number;
@@ -64,9 +68,12 @@ type Overview = {
     notificationErrorType: string | null; 
   };
   logs: { _id: string; action: string; status: string; type: string; createdAt: string; ip?: string }[];
+  predictionEngines?: Array<{ engine: string; count: number }>;
   model: null | { 
     version: string; 
     directionAccuracy: number | null; 
+    directionBaseline?: number | null;
+    balancedAccuracy?: number | null;
     impactAccuracy: number | null; 
     trainingSamples: number | null; 
     featureCount: number | null; 
@@ -80,23 +87,13 @@ const card = "rounded-xl border border-card-border bg-card";
 const pct = (value: number | null | undefined) => value == null ? "Unavailable" : `${(value * 100).toFixed(1)}%`;
 const errorText = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
 
-const featureImportanceData = [
-  { feature: "FinBERT Sentiment Score", importance: 28.4 },
-  { feature: "Historical Pattern Similarity", importance: 21.2 },
-  { feature: "Headline Subjectivity", importance: 13.5 },
-  { feature: "BTC 1h Price Momentum", importance: 11.8 },
-  { feature: "Source Credibility Weight", importance: 9.3 },
-  { feature: "Title Word Count", importance: 6.7 },
-  { feature: "Crypto Entity Density", importance: 5.4 },
-  { feature: "Time of Day (UTC Cycle)", importance: 3.7 },
-];
 
 export default function AdminPanel() {
   const { isDark } = useTheme();
   const [data, setData] = useState<Overview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [activeTab, setActiveTab] = useState<"overview" | "market" | "ai" | "users" | "logs">("overview");
+  const [activeTab, setActiveTab] = useState<"overview" | "market" | "ai" | "performance" | "engagement" | "users" | "logs">("overview");
 
   // Form states
   const [savingUrl, setSavingUrl] = useState("");
@@ -112,10 +109,12 @@ export default function AdminPanel() {
   const [alertEmail, setAlertEmail] = useState("");
   const [whatsappChannelEnabled, setWhatsappChannelEnabled] = useState(true);
   const [whatsappChannelName, setWhatsappChannelName] = useState("FinTrack Official BTC Signals");
-  const [whatsappChannelUrl, setWhatsappChannelUrl] = useState("https://whatsapp.com/channel/0029VbFinTrackSignals");
+  const [whatsappChannelUrl, setWhatsappChannelUrl] = useState("");
   const [whatsappWebhookUrl, setWhatsappWebhookUrl] = useState("");
   const [whatsappAutoBroadcast, setWhatsappAutoBroadcast] = useState(true);
   const [batchDigestIntervalMins, setBatchDigestIntervalMins] = useState("60");
+  const [priceAlertThresholdPct, setPriceAlertThresholdPct] = useState("3");
+  const [waProvider, setWaProvider] = useState<{ autoPostReady: boolean; otpVerification: boolean } | null>(null);
 
   // Live BTC Ticker State via Binance WebSocket
   const [btcPrice, setBtcPrice] = useState<number | null>(null);
@@ -161,10 +160,12 @@ export default function AdminPanel() {
       setAlertEmail(result.settings?.alertEmail || "");
       setWhatsappChannelEnabled(result.settings?.whatsappChannelEnabled ?? true);
       setWhatsappChannelName(result.settings?.whatsappChannelName || "FinTrack Official BTC Signals");
-      setWhatsappChannelUrl(result.settings?.whatsappChannelUrl || "https://whatsapp.com/channel/0029VbFinTrackSignals");
+      setWhatsappChannelUrl(result.settings?.whatsappChannelUrl || "");
       setWhatsappWebhookUrl(result.settings?.whatsappWebhookUrl || "");
       setWhatsappAutoBroadcast(result.settings?.whatsappAutoBroadcast ?? true);
       setBatchDigestIntervalMins(String(result.settings?.batchDigestIntervalMins ?? 60));
+      setPriceAlertThresholdPct(String(result.settings?.priceAlertThresholdPct ?? 3));
+      setWaProvider(result.settings?.whatsappProvider ?? null);
     } catch (err: unknown) {
       setError(errorText(err, "Could not load admin dashboard"));
     } finally {
@@ -253,6 +254,7 @@ export default function AdminPanel() {
           whatsappWebhookUrl,
           whatsappAutoBroadcast,
           batchDigestIntervalMins: Number(batchDigestIntervalMins),
+          priceAlertThresholdPct: Number(priceAlertThresholdPct),
         }),
       });
       const result = await response.json();
@@ -270,6 +272,8 @@ export default function AdminPanel() {
     { id: "overview", label: "Overview & Ingestion", icon: Activity, badge: data?.metrics ? `${data.metrics.activeSourceCount} Feeds` : undefined },
     { id: "market", label: "Market & TradingView", icon: TrendingUp, badge: "Live BTC" },
     { id: "ai", label: "AI & Model Health", icon: Brain, badge: data?.model?.directionAccuracy ? pct(data.model.directionAccuracy) : undefined },
+    { id: "performance", label: "Live Performance & Export", icon: BarChart3, badge: undefined },
+    { id: "engagement", label: "Engagement & Announcements", icon: BellRing, badge: undefined },
     { id: "users", label: "User Management", icon: Users, badge: data?.metrics?.users ? `${data.metrics.users}` : undefined },
     { id: "logs", label: "Pipeline & Audit Logs", icon: FileText, badge: data?.pipeline?.status || undefined },
   ], [data]);
@@ -286,7 +290,7 @@ export default function AdminPanel() {
   const metricCards = data ? [
     { label: "Articles Ingested (24h)", value: data.metrics.articles24h.toLocaleString(), icon: Rss, color: "text-primary", sub: `${data.metrics.totalArticles.toLocaleString()} stored total` },
     { label: "High Impact News", value: data.metrics.highImpact.toLocaleString(), icon: BellRing, color: "text-red-500", sub: "Triggering ML price alerts" },
-    { label: "XGBoost Direction Accuracy", value: pct(data.model?.directionAccuracy), icon: Brain, color: "text-orange-500", sub: `Impact Acc: ${pct(data.model?.impactAccuracy)}` },
+    { label: "XGBoost Direction Accuracy", value: pct(data.model?.directionAccuracy), icon: Brain, color: "text-orange-500", sub: `Always-Neutral baseline: ${pct(data.model?.directionBaseline)} · Impact: ${pct(data.model?.impactAccuracy)}` },
     { label: "Registered Users", value: data.metrics.users.toLocaleString(), icon: Users, color: "text-emerald-500", sub: "Active user accounts" },
   ] : [];
 
@@ -698,12 +702,12 @@ export default function AdminPanel() {
                   <span>AI vs Technical Confluence</span>
                 </div>
                 <p className="text-xs text-muted leading-relaxed">
-                  FinTrack pairs NLP FinBERT sentiment from 100+ daily crypto headlines with the 26-feature XGBoost price projection engine. When both Technical Indicators and NLP Sentiment align, predictive accuracy reaches peak confidence.
+                  FinTrack pairs NLP FinBERT sentiment from 100+ daily crypto headlines with the XGBoost price projection engine{data?.model?.featureCount ? ` (${data.model.featureCount.toLocaleString()} features)` : ""}. When both Technical Indicators and NLP Sentiment align, predictive accuracy reaches peak confidence.
                 </p>
                 <div className="p-3 rounded-lg bg-background border border-card-border space-y-2 text-xs">
                   <div className="flex justify-between items-center">
                     <span className="text-muted">XGBoost Engine Accuracy:</span>
-                    <span className="font-bold text-orange-500">{pct(data?.model?.directionAccuracy || 0.593)}</span>
+                    <span className="font-bold text-orange-500">{pct(data?.model?.directionAccuracy)}</span>
                   </div>
                   <div className="flex justify-between items-center">
                     <span className="text-muted">3-Hour Verification Window:</span>
@@ -727,64 +731,62 @@ export default function AdminPanel() {
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
             <div className={`${card} p-4`}>
               <span className="text-xs text-muted block mb-1">Model Version</span>
-              <span className="text-xl font-bold text-foreground">{data?.model?.version || "news_v2"}</span>
-              <span className="text-[10px] text-muted block mt-1">Trained on news features</span>
+              <span className="text-xl font-bold text-foreground">{data?.model?.version || "Unavailable"}</span>
+              <span className="text-[10px] text-muted block mt-1">{data?.model?.trainingSamples ? `Trained on ${data.model.trainingSamples.toLocaleString()} news events` : "Trained on news features"}</span>
             </div>
             <div className={`${card} p-4`}>
               <span className="text-xs text-muted block mb-1">Direction Accuracy</span>
-              <span className="text-xl font-bold text-emerald-500">{pct(data?.model?.directionAccuracy || 0.593)}</span>
-              <span className="text-[10px] text-muted block mt-1">3-Class (Bull/Bear/Neutral)</span>
+              <span className="text-xl font-bold text-emerald-500">{pct(data?.model?.directionAccuracy)}</span>
+              <span className="text-[10px] text-muted block mt-1">3-Class (Bull/Bear/Neutral){data?.model?.directionBaseline != null ? ` · always-Neutral baseline ${pct(data.model.directionBaseline)}` : ""}{data?.model?.balancedAccuracy != null ? ` · balanced ${pct(data.model.balancedAccuracy)}` : ""}</span>
             </div>
             <div className={`${card} p-4`}>
               <span className="text-xs text-muted block mb-1">Impact Detection Acc</span>
-              <span className="text-xl font-bold text-primary">{pct(data?.model?.impactAccuracy || 0.716)}</span>
+              <span className="text-xl font-bold text-primary">{pct(data?.model?.impactAccuracy)}</span>
               <span className="text-[10px] text-muted block mt-1">High vs Low Volatility</span>
             </div>
             <div className={`${card} p-4`}>
               <span className="text-xs text-muted block mb-1">Training Samples</span>
-              <span className="text-xl font-bold text-foreground">{data?.model?.trainingSamples?.toLocaleString() || "64,835"}</span>
+              <span className="text-xl font-bold text-foreground">{data?.model?.trainingSamples?.toLocaleString() || "Unavailable"}</span>
               <span className="text-[10px] text-muted block mt-1">Historical verified events</span>
             </div>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             
-            {/* Feature Importance Horizontal Bar Chart */}
+            {/* Prediction engine actually used for stored predictions */}
             <div className={`${card} p-5 shadow-sm`}>
-              <div className="flex items-center justify-between mb-4">
-                <div>
-                  <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
-                    <BarChart3 className="h-4 w-4 text-primary" />
-                    Top XGBoost Feature Importance (%)
-                  </h3>
-                  <p className="text-xs text-muted">Feature contributions to Bitcoin price direction projection</p>
+              <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
+                <BarChart3 className="h-4 w-4 text-primary" />
+                Prediction engine in use
+              </h3>
+              <p className="text-xs text-muted mb-4">Which engine produced the predictions stored in the live news feed (recorded by the pipeline per article).</p>
+              {(data?.predictionEngines || []).length === 0 ? (
+                <p className="text-xs text-muted">No articles in the live feed yet.</p>
+              ) : (
+                <div className="space-y-3">
+                  {(data?.predictionEngines || []).map((e) => {
+                    const total = (data?.predictionEngines || []).reduce((a, x) => a + x.count, 0) || 1;
+                    const share = Math.round((e.count / total) * 100);
+                    const isModel = e.engine.startsWith("xgboost");
+                    return (
+                      <div key={e.engine}>
+                        <div className="flex justify-between text-xs mb-1">
+                          <span className="font-semibold text-foreground">{isModel ? "Trained XGBoost model" : e.engine === "finbert_driven_heuristic_engine" ? "FinBERT heuristic fallback" : e.engine === "not recorded" ? "Not recorded (articles before this release)" : e.engine}</span>
+                          <span className="text-muted">{e.count} ({share}%)</span>
+                        </div>
+                        <div className="h-2 w-full rounded-full bg-card-border overflow-hidden">
+                          <div className={`h-full rounded-full ${isModel ? "bg-success" : "bg-primary"}`} style={{ width: `${share}%` }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {(data?.predictionEngines || []).some((e) => e.engine === "finbert_driven_heuristic_engine") && (
+                    <p className="text-[11px] text-muted pt-2 border-t border-card-border">
+                      The heuristic fallback is used when the trained model cannot score an article (e.g. a feature-shape mismatch between the deployed model and the pipeline). Retrain with the v3 dataset to restore model-driven predictions.
+                    </p>
+                  )}
                 </div>
-              </div>
-
-              <div className="h-[320px] w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={featureImportanceData} layout="vertical" margin={{ left: 60, right: 20, top: 10, bottom: 10 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke={isDark ? "#1F2937" : "#E2E8F0"} horizontal={false} />
-                    <XAxis type="number" unit="%" stroke={isDark ? "#9CA3AF" : "#64748B"} fontSize={10} axisLine={false} tickLine={false} />
-                    <YAxis dataKey="feature" type="category" stroke={isDark ? "#9CA3AF" : "#64748B"} fontSize={10} width={130} axisLine={false} tickLine={false} />
-                    <Tooltip 
-                      formatter={(val: any) => [`${val}%`, 'Relative Weight']}
-                      contentStyle={{ 
-                        backgroundColor: isDark ? '#1e293b' : '#ffffff', 
-                        borderColor: isDark ? '#334155' : '#e2e8f0', 
-                        borderRadius: '0.5rem', 
-                        color: isDark ? '#f8fafc' : '#0f172a',
-                        fontSize: '12px'
-                      }} 
-                    />
-                    <Bar dataKey="importance" fill="#f97316" radius={[0, 4, 4, 0]}>
-                      {featureImportanceData.map((_, index) => (
-                        <Cell key={`cell-${index}`} fill={index === 0 ? "#f97316" : index === 1 ? "#fb923c" : "#fdba74"} />
-                      ))}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
+              )}
             </div>
 
             {/* Threshold Configuration & Alerts */}
@@ -839,6 +841,18 @@ export default function AdminPanel() {
                       max="1440"
                       value={batchDigestIntervalMins}
                       onChange={(e) => setBatchDigestIntervalMins(e.target.value)}
+                      className="w-full rounded-lg border border-card-border bg-background px-3 py-1.5 text-xs text-foreground"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-muted mb-1">Price Alert Move in 1h (%)</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="0.5"
+                      max="20"
+                      value={priceAlertThresholdPct}
+                      onChange={(e) => setPriceAlertThresholdPct(e.target.value)}
                       className="w-full rounded-lg border border-card-border bg-background px-3 py-1.5 text-xs text-foreground"
                     />
                   </div>
@@ -918,6 +932,22 @@ export default function AdminPanel() {
                     placeholder="Optional Bot/Cloud Webhook URL (https://...)"
                     className="w-full rounded-lg border border-card-border bg-card px-3 py-1.5 text-xs text-foreground outline-none focus:border-emerald-500"
                   />
+                  {waProvider && (
+                    <div className="text-[10px] leading-relaxed text-muted space-y-0.5">
+                      <div>
+                        Auto-posting to channel:{" "}
+                        <strong className={waProvider.autoPostReady ? "text-emerald-500" : "text-amber-500"}>
+                          {waProvider.autoPostReady ? "ready" : "not configured (set WHAPI_TOKEN + WHATSAPP_CHANNEL_ID on Render & Vercel)"}
+                        </strong>
+                      </div>
+                      <div>
+                        Phone verification:{" "}
+                        <strong className={waProvider.otpVerification ? "text-emerald-500" : "text-amber-500"}>
+                          {waProvider.otpVerification ? "WhatsApp one-time code" : "format check only (WHAPI_TOKEN missing)"}
+                        </strong>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <button 
@@ -943,6 +973,18 @@ export default function AdminPanel() {
       {/* ============================================================== */}
       {/* TAB 4: USER MANAGEMENT                                          */}
       {/* ============================================================== */}
+      {activeTab === "performance" && (
+        <div className="animate-in fade-in duration-200">
+          <AdminPerformancePanel />
+        </div>
+      )}
+
+      {activeTab === "engagement" && (
+        <div className="animate-in fade-in duration-200">
+          <AdminEngagementPanel />
+        </div>
+      )}
+
       {activeTab === "users" && (
         <div className="animate-in fade-in duration-200">
           <AdminUsersPanel />

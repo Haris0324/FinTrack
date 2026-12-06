@@ -20,7 +20,7 @@ export interface WhatsAppChannelCardProps {
   whatsappOptIn: boolean;
   channelEnabled: boolean;
   channelName: string;
-  channelUrl: string;
+  channelUrl: string | null;
   isEnabledInPrefs: boolean;
   onToggleChannelPref?: (nextVal: boolean) => void;
   onVerified?: (newPhone: string) => void;
@@ -45,6 +45,9 @@ export default function WhatsAppChannelCard({
   const [testing, setTesting] = useState(false);
   const [previewMessage, setPreviewMessage] = useState<string | null>(null);
   const [inlineError, setInlineError] = useState<string | null>(null);
+  const [codeSentTo, setCodeSentTo] = useState<string | null>(null);
+  const [codeInput, setCodeInput] = useState("");
+  const [changingNumber, setChangingNumber] = useState(false);
 
   const handleVerifyPhone = async () => {
     setInlineError(null);
@@ -53,7 +56,9 @@ export default function WhatsAppChannelCard({
       const res = await fetch("/api/notifications/whatsapp/verify-phone", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone: phoneInput }),
+        body: JSON.stringify(
+          codeSentTo ? { phone: codeSentTo, code: codeInput } : { phone: phoneInput }
+        ),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -61,12 +66,46 @@ export default function WhatsAppChannelCard({
         toast.error(data.error || "Invalid phone number");
         return;
       }
+      if (data.step === "code_sent") {
+        setCodeSentTo(data.phone);
+        setCodeInput("");
+        toast.success(data.message || "Verification code sent on WhatsApp");
+        return;
+      }
       setPhoneInput(data.phone);
+      setCodeSentTo(null);
+      setCodeInput("");
+      setChangingNumber(false);
       toast.success(data.message || "WhatsApp phone verified!");
       onVerified?.(data.phone);
     } catch {
       setInlineError("Network error while verifying phone number.");
       toast.error("Failed to verify phone number");
+    } finally {
+      setVerifying(false);
+    }
+  };
+
+  const handleResendCode = async () => {
+    if (!codeSentTo) return;
+    setVerifying(true);
+    setInlineError(null);
+    try {
+      const res = await fetch("/api/notifications/whatsapp/verify-phone", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone: codeSentTo }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setInlineError(data.error || "Could not resend code");
+        toast.error(data.error || "Could not resend code");
+        return;
+      }
+      setCodeInput("");
+      toast.success(data.message || "New code sent on WhatsApp");
+    } catch {
+      toast.error("Could not resend code");
     } finally {
       setVerifying(false);
     }
@@ -89,7 +128,8 @@ export default function WhatsAppChannelCard({
       onSubscribed?.();
       const targetUrl = data.channelUrl || channelUrl;
       if (targetUrl) {
-        window.open(targetUrl, "_blank", "noopener,noreferrer");
+        const win = window.open(targetUrl, "_blank", "noopener,noreferrer");
+        if (!win) window.location.href = targetUrl; // popup blocked
       }
     } catch {
       toast.error("Could not process WhatsApp channel redirect");
@@ -108,12 +148,13 @@ export default function WhatsAppChannelCard({
         body: JSON.stringify({ action: "send_test", channel: "whatsapp" }),
       });
       const data = await res.json();
+      if (data.previewMessage) setPreviewMessage(data.previewMessage);
       if (!res.ok) {
-        setInlineError(data.error || "Test failed");
-        toast.error(data.error || "Test failed");
+        const msg = data.message || data.error || "Test failed";
+        setInlineError(msg);
+        toast.error(msg);
         return;
       }
-      setPreviewMessage(data.previewMessage || null);
       toast.success(data.message || "WhatsApp broadcast preview ready");
     } catch {
       toast.error("Failed to generate WhatsApp broadcast");
@@ -191,7 +232,7 @@ export default function WhatsAppChannelCard({
         )}
       </div>
 
-      {!phoneVerified ? (
+      {!phoneVerified || changingNumber ? (
         <div className="p-3.5 rounded-lg bg-card border border-amber-500/25 space-y-3">
           <div className="flex items-start gap-2 text-xs text-muted">
             <ShieldCheck className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
@@ -202,39 +243,90 @@ export default function WhatsAppChannelCard({
               verify WhatsApp eligibility and unlock the channel.
             </span>
           </div>
-          <div className="flex flex-col sm:flex-row gap-2">
-            <div className="relative flex-1">
-              <Phone className="w-3.5 h-3.5 text-muted absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="tel"
-                value={phoneInput}
-                onChange={(e) => {
-                  setPhoneInput(e.target.value);
-                  setInlineError(null);
-                }}
-                placeholder="+92 300 1234567"
-                className="w-full bg-background border border-card-border rounded-lg pl-9 pr-3 py-2 text-xs text-foreground focus:outline-none focus:border-primary"
-              />
+          {!codeSentTo ? (
+            <div className="flex flex-col sm:flex-row gap-2">
+              <div className="relative flex-1">
+                <Phone className="w-3.5 h-3.5 text-muted absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="tel"
+                  value={phoneInput}
+                  onChange={(e) => {
+                    setPhoneInput(e.target.value);
+                    setInlineError(null);
+                  }}
+                  placeholder="+92 300 1234567"
+                  className="w-full bg-background border border-card-border rounded-lg pl-9 pr-3 py-2 text-xs text-foreground focus:outline-none focus:border-primary"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={verifying || !phoneInput.trim()}
+                onClick={handleVerifyPhone}
+                className="px-4 py-2 rounded-lg bg-primary text-white text-xs font-bold hover:bg-primary-hover transition-colors disabled:opacity-50 cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+              >
+                {verifying ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    Checking...
+                  </>
+                ) : (
+                  <>
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    Verify & Unlock
+                  </>
+                )}
+              </button>
             </div>
-            <button
-              type="button"
-              disabled={verifying || !phoneInput.trim()}
-              onClick={handleVerifyPhone}
-              className="px-4 py-2 rounded-lg bg-primary text-white text-xs font-bold hover:bg-primary-hover transition-colors disabled:opacity-50 cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-            >
-              {verifying ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  Verifying...
-                </>
-              ) : (
-                <>
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  Verify & Unlock
-                </>
-              )}
-            </button>
-          </div>
+          ) : (
+            <div className="space-y-2">
+              <p className="text-[11px] text-muted">
+                Enter the 6-digit code we sent to <strong className="text-foreground">{codeSentTo}</strong> on WhatsApp.
+              </p>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  value={codeInput}
+                  onChange={(e) => {
+                    setCodeInput(e.target.value.replace(/\D/g, "").slice(0, 6));
+                    setInlineError(null);
+                  }}
+                  placeholder="123456"
+                  className="flex-1 bg-background border border-card-border rounded-lg px-3 py-2 text-sm tracking-[0.4em] font-mono text-foreground focus:outline-none focus:border-primary"
+                />
+                <button
+                  type="button"
+                  disabled={verifying || codeInput.length !== 6}
+                  onClick={handleVerifyPhone}
+                  className="px-4 py-2 rounded-lg bg-primary text-white text-xs font-bold hover:bg-primary-hover transition-colors disabled:opacity-50 cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                >
+                  {verifying ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
+                  Confirm code
+                </button>
+              </div>
+              <div className="flex gap-3 text-[11px]">
+                <button
+                  type="button"
+                  className="text-primary hover:underline"
+                  onClick={() => {
+                    setCodeSentTo(null);
+                    setCodeInput("");
+                  }}
+                >
+                  Change number
+                </button>
+                <button
+                  type="button"
+                  disabled={verifying}
+                  className="text-primary hover:underline disabled:opacity-50"
+                  onClick={() => void handleResendCode()}
+                >
+                  Resend code
+                </button>
+              </div>
+            </div>
+          )}
           {inlineError && (
             <p className="text-[11px] text-danger flex items-center gap-1.5 font-medium">
               <AlertCircle className="w-3.5 h-3.5 shrink-0" />
@@ -247,7 +339,7 @@ export default function WhatsAppChannelCard({
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              disabled={subscribing || !channelEnabled}
+              disabled={subscribing || !channelEnabled || !channelUrl}
               onClick={handleFollowChannel}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors shadow-sm cursor-pointer disabled:opacity-50"
             >
@@ -277,9 +369,25 @@ export default function WhatsAppChannelCard({
               <span>Preview / Test Signal</span>
             </button>
 
+            <button
+              type="button"
+              onClick={() => {
+                setChangingNumber(true);
+                setPhoneInput(phone || "");
+              }}
+              className="text-[11px] text-muted hover:text-foreground underline"
+            >
+              Change number
+            </button>
+
             {!channelEnabled && (
               <span className="text-[11px] text-amber-500 font-medium">
                 Channel paused by administrator
+              </span>
+            )}
+            {channelEnabled && !channelUrl && (
+              <span className="text-[11px] text-amber-500 font-medium">
+                Channel link not published by the administrator yet
               </span>
             )}
           </div>

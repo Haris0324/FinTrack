@@ -120,7 +120,7 @@ export async function POST(request: Request) {
     const invitation = await AdminInvite.findOneAndUpdate(
       { email: normalizedEmail },
       { $set: { name: normalizedName, email: normalizedEmail, tokenHash, expires, invitedBy: adminUserId } },
-      { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
+      { upsert: true, returnDocument: "after", runValidators: true, setDefaultsOnInsert: true },
     );
 
     try {

@@ -8,6 +8,7 @@ import crypto from "crypto";
 import { sendVerificationEmail } from "@/lib/email";
 import { validatePassword } from "@/lib/validation";
 import { validateWhatsAppPhone } from "@/lib/phone-validation";
+import { whatsappProviderConfigured } from "@/lib/whatsapp-provider";
 
 async function verifyEmailDomain(email: string) {
   try {
@@ -53,7 +54,9 @@ export async function POST(req: Request) {
         );
       }
       verifiedPhone = phoneCheck.formattedPhone;
-      phoneVerified = true;
+      // With a live WhatsApp provider the number is confirmed later by a
+      // WhatsApp code (Alerts / Settings page); otherwise format-only as before.
+      phoneVerified = !whatsappProviderConfigured();
     }
 
     // 1. Verify Domain MX records (Check if email is real)
@@ -100,6 +103,7 @@ export async function POST(req: Request) {
       password: hashedPassword,
       phone: verifiedPhone,
       phoneVerified,
+      phoneVerificationMethod: phoneVerified ? "format_only" : "",
       role: "user",
       providers: ["credentials"],
       isVerified: false,

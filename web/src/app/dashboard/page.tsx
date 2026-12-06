@@ -1,7 +1,8 @@
 "use client";
 
 import DashboardLayout from "@/components/layout/DashboardLayout";
-import { TrendingUp, Activity, BarChart3, ArrowUpRight, Search, Filter, Bell, Loader2, Cpu, CheckCircle2, XCircle, Clock, X, ExternalLink, ShieldCheck, Info } from "lucide-react";
+import { TrendingUp, Activity, BarChart3, ArrowUpRight, Search, Filter, Bell, Loader2, Cpu, CheckCircle2, XCircle, Clock, X, ExternalLink, ShieldCheck, Info, Bookmark, BookmarkCheck } from "lucide-react";
+import toast from "react-hot-toast";
 import { useState, useEffect, useRef, useMemo } from "react";
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, LineChart, Line, CartesianGrid, BarChart, Bar, Cell } from 'recharts';
 import { motion, AnimatePresence } from "framer-motion";
@@ -9,15 +10,6 @@ import { useTheme } from "@/components/providers/ThemeProvider";
 import CandlestickChart, { CandlePoint } from "@/components/dashboard/CandlestickChart";
 import UserTradingViewHub from "@/components/dashboard/UserTradingViewHub";
 
-const defaultSentimentData = [
-  { day: 'Mon', pos: 25, neg: 10, neu: 15 },
-  { day: 'Tue', pos: 30, neg: 8, neu: 12 },
-  { day: 'Wed', pos: 22, neg: 14, neu: 10 },
-  { day: 'Thu', pos: 35, neg: 5, neu: 16 },
-  { day: 'Fri', pos: 28, neg: 9, neu: 14 },
-  { day: 'Sat', pos: 24, neg: 12, neu: 10 },
-  { day: 'Sun', pos: 32, neg: 6, neu: 18 },
-];
 
 export default function Dashboard() {
   const { isDark } = useTheme();
@@ -30,6 +22,28 @@ export default function Dashboard() {
   const [filter, setFilter] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [visibleCount, setVisibleCount] = useState(10);
+  const [savedIds, setSavedIds] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    fetch("/api/saved", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d?.ids && setSavedIds(new Set(d.ids)))
+      .catch(() => {});
+  }, []);
+  const toggleSaved = async (articleId: string) => {
+    const isSaved = savedIds.has(articleId);
+    const r = isSaved
+      ? await fetch(`/api/saved?articleId=${encodeURIComponent(articleId)}`, { method: "DELETE" })
+      : await fetch("/api/saved", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ articleId }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) return void toast.error(d.error || "Could not update saved news");
+    setSavedIds((prev) => {
+      const next = new Set(prev);
+      if (isSaved) next.delete(articleId);
+      else next.add(articleId);
+      return next;
+    });
+    toast.success(isSaved ? "Removed from Saved News" : "Saved to your library");
+  };
 
   // Reset pagination when filter or search changes
   useEffect(() => {
@@ -42,7 +56,7 @@ export default function Dashboard() {
 
   // Live BTC States
   const [btcPrice, setBtcPrice] = useState<number | null>(null);
-  const [btcChange, setBtcChange] = useState<string>("+0.00%");
+  const [btcChange, setBtcChange] = useState<string>("");
   const [chartData, setChartData] = useState<any[]>([]);
   
   // Chart Display Modes & Candlestick Data
@@ -99,8 +113,9 @@ export default function Dashboard() {
   useEffect(() => {
     const fetchCandles = async () => {
       try {
-        const res = await fetch("https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=30m&limit=48");
-        if (res.ok) {
+        let res = await fetch("https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=30m&limit=48").catch(() => null);
+        if (!res?.ok) res = await fetch("https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=30m&limit=48").catch(() => null);
+        if (res?.ok) {
           const raw = await res.json();
           const parsed: CandlePoint[] = raw.map((item: any) => {
             const date = new Date(item[0]);
@@ -122,28 +137,8 @@ export default function Dashboard() {
     fetchCandles();
   }, []);
 
-  // Reliable Fallback Candlesticks derived from chartData if external klines API is unreachable
-  const effectiveCandles = useMemo(() => {
-    if (candleData.length > 0) return candleData;
-    if (chartData.length === 0) return [];
-    return chartData.map((pt, i) => {
-      const p = pt.price;
-      const prevP = i > 0 ? chartData[i - 1].price : p;
-      const delta = (p - prevP) || 12;
-      const open = prevP;
-      const close = p;
-      const high = Math.max(open, close) + Math.abs(delta) * 0.4 + 25;
-      const low = Math.min(open, close) - Math.abs(delta) * 0.4 - 25;
-      return {
-        time: pt.time,
-        open,
-        high,
-        low,
-        close,
-        volume: 150 + Math.random() * 80
-      };
-    });
-  }, [candleData, chartData]);
+  // Only real OHLC candles are shown; if Binance is unreachable the chart shows its empty state.
+  const effectiveCandles = candleData;
 
   // Fetch Metrics from MongoDB Atlas
   useEffect(() => {
@@ -254,94 +249,42 @@ export default function Dashboard() {
     return `${mins}m ago`;
   };
 
-  // Dynamic 3-Hour Verification Evaluator Function using REAL release price
+  // 3-hour verification: the pipeline's stored result is authoritative (BTC price at news vs 3h later,
+  // +-0.5% neutral band). Before that, show live tracking from the real release price - no assumed prices.
   const evaluateVerification = (item: any) => {
     const itemTime = new Date(item.published_at || item.scraped_at || item.createdAt || item.published || Date.now()).getTime();
     const ageMinutes = Math.floor((Date.now() - itemTime) / (60 * 1000));
-    
-    // Real release price stored on news item (from Binance 1m candlestick at publication time)
-    const initialPrice = (item.price_at_news && item.price_at_news !== 80920.50) 
-      ? item.price_at_news 
-      : (btcPrice || 86500.00);
-    const currentPrice = btcPrice || initialPrice;
-    const actualPct = ((currentPrice - initialPrice) / initialPrice) * 100;
-    
-    const direction = (item.predicted_direction || 'BULLISH').toUpperCase();
+    const direction = String(item.predicted_direction || 'NEUTRAL').toUpperCase();
+    const fmt = (n: number) => `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-    let status = 'Pending';
-    let isVerified = false;
-    let explanation = '';
-
-    if (direction === 'BULLISH') {
-      if (actualPct >= 0.3) {
-        status = 'Verified';
-        isVerified = true;
-        explanation = `Target direction confirmed! Bitcoin price moved +${actualPct.toFixed(2)}% in the predicted BULLISH direction within 3 hours (Release Price: $${initialPrice.toLocaleString(undefined, {minimumFractionDigits:2})} ➔ Live: $${currentPrice.toLocaleString(undefined, {minimumFractionDigits:2})}).`;
-      } else if (actualPct <= -0.5) {
-        status = 'Unverified';
-        isVerified = false;
-        explanation = `Price moved in opposite direction (-${Math.abs(actualPct).toFixed(2)}% BEARISH) against predicted BULLISH target.`;
-      } else if (ageMinutes >= 180) {
-        if (actualPct > 0) {
-          status = 'Verified';
-          isVerified = true;
-          explanation = `After 3h window, price achieved +${actualPct.toFixed(2)}% positive movement.`;
-        } else {
-          status = 'Unverified';
-          isVerified = false;
-          explanation = `3-hour window expired without achieving bullish target (${actualPct.toFixed(2)}%).`;
-        }
-      } else {
-        status = 'Pending';
-        explanation = `Tracking 3-hour price behavior. Release Price: $${initialPrice.toLocaleString(undefined, {minimumFractionDigits:2})} | Current: $${currentPrice.toLocaleString(undefined, {minimumFractionDigits:2})} (${actualPct >= 0 ? '+' : ''}${actualPct.toFixed(2)}%).`;
-      }
-    } else if (direction === 'BEARISH') {
-      if (actualPct <= -0.3) {
-        status = 'Verified';
-        isVerified = true;
-        explanation = `Target direction confirmed! Bitcoin price moved -${Math.abs(actualPct).toFixed(2)}% in the predicted BEARISH direction within 3 hours.`;
-      } else if (actualPct >= 0.5) {
-        status = 'Unverified';
-        isVerified = false;
-        explanation = `Price moved in opposite direction (+${actualPct.toFixed(2)}% BULLISH) against predicted BEARISH target.`;
-      } else if (ageMinutes >= 180) {
-        if (actualPct < 0) {
-          status = 'Verified';
-          isVerified = true;
-          explanation = `After 3h window, price achieved -${Math.abs(actualPct).toFixed(2)}% downward movement.`;
-        } else {
-          status = 'Unverified';
-          isVerified = false;
-          explanation = `3-hour window expired without achieving bearish target (${actualPct.toFixed(2)}%).`;
-        }
-      } else {
-        status = 'Pending';
-        explanation = `Tracking 3-hour price behavior. Release Price: $${initialPrice.toLocaleString(undefined, {minimumFractionDigits:2})} | Current: $${currentPrice.toLocaleString(undefined, {minimumFractionDigits:2})} (${actualPct >= 0 ? '+' : ''}${actualPct.toFixed(2)}%).`;
-      }
-    } else {
-      if (Math.abs(actualPct) <= 0.3) {
-        status = 'Verified';
-        isVerified = true;
-        explanation = `Price remained neutral within ±0.3% range (${actualPct >= 0 ? '+' : ''}${actualPct.toFixed(2)}%).`;
-      } else if (ageMinutes >= 180) {
-        status = 'Unverified';
-        isVerified = false;
-        explanation = `Price broke out beyond neutral bounds (${actualPct >= 0 ? '+' : ''}${actualPct.toFixed(2)}%).`;
-      } else {
-        status = 'Pending';
-        explanation = `Tracking 3-hour price behavior. Release Price: $${initialPrice.toLocaleString(undefined, {minimumFractionDigits:2})} | Current: $${currentPrice.toLocaleString(undefined, {minimumFractionDigits:2})} (${actualPct >= 0 ? '+' : ''}${actualPct.toFixed(2)}%).`;
-      }
+    if (item.prediction_verified && item.actual_direction_3h && typeof item.actual_return_3h_pct === 'number') {
+      const initialPrice = Number(item.price_at_news_verified || item.price_at_news) || 0;
+      const currentPrice = Number(item.btc_price_3h_after) || 0;
+      const actualPct = Number(item.actual_return_3h_pct);
+      const correct = typeof item.prediction_correct_3h === 'boolean' ? item.prediction_correct_3h : direction === item.actual_direction_3h;
+      return {
+        status: correct ? 'Verified' : 'Unverified',
+        isVerified: correct,
+        ageMinutes,
+        initialPrice,
+        currentPrice,
+        actualPct,
+        priceLabel: 'BTC 3h after news',
+        explanation: `${correct ? 'Prediction confirmed' : 'Prediction missed'}: predicted ${direction}, BTC actually moved ${actualPct >= 0 ? '+' : ''}${actualPct.toFixed(2)}% (${item.actual_direction_3h}) in the 3 hours after publication${initialPrice && currentPrice ? ` (${fmt(initialPrice)} ➔ ${fmt(currentPrice)})` : ''}. Moves within ±0.5% count as NEUTRAL.`,
+      };
     }
 
-    return {
-      status,
-      isVerified,
-      ageMinutes,
-      initialPrice,
-      currentPrice,
-      actualPct,
-      explanation
-    };
+    const initialPrice = typeof item.price_at_news === 'number' && item.price_at_news > 0 ? item.price_at_news : 0;
+    const currentPrice = btcPrice || 0;
+    const actualPct = initialPrice && currentPrice ? ((currentPrice - initialPrice) / initialPrice) * 100 : 0;
+    const explanation = !initialPrice
+      ? 'The BTC price at publication was not recorded for this article, so it cannot be verified.'
+      : !currentPrice
+      ? 'Waiting for the live BTC price…'
+      : ageMinutes >= 180
+      ? `The 3-hour window has closed; the pipeline will verify it against Binance's historical price on its next run (every 5 minutes). Live move so far: ${actualPct >= 0 ? '+' : ''}${actualPct.toFixed(2)}%.`
+      : `Tracking ${Math.max(0, 180 - ageMinutes)} more minutes. Release price ${fmt(initialPrice)} · live ${fmt(currentPrice)} (${actualPct >= 0 ? '+' : ''}${actualPct.toFixed(2)}%).`;
+    return { status: 'Pending', isVerified: false, ageMinutes, initialPrice, currentPrice, actualPct, priceLabel: 'Live BTC price', explanation };
   };
 
   const CustomPriceTooltip = ({ active, payload, label }: any) => {
@@ -374,7 +317,7 @@ export default function Dashboard() {
     if (metrics?.sentiment7Days && metrics.sentiment7Days.length > 0) {
       return metrics.sentiment7Days;
     }
-    return defaultSentimentData;
+    return [];
   }, [metrics]);
 
   return (
@@ -397,7 +340,7 @@ export default function Dashboard() {
               {btcPrice ? `$${btcPrice.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}` : 'Loading...'}
             </h3>
             <p className={`text-xs flex items-center gap-1 ${btcChange.startsWith('+') ? 'text-success' : 'text-danger'}`}>
-              <ArrowUpRight className={`w-3 h-3 ${btcChange.startsWith('-') && 'rotate-180'}`} /> {btcChange} (24h)
+              <ArrowUpRight className={`w-3 h-3 ${btcChange.startsWith('-') && 'rotate-180'}`} /> {btcChange || "—"} (24h)
             </p>
           </div>
 
@@ -510,7 +453,7 @@ export default function Dashboard() {
                       <div>
                         <span className="text-[9px] font-medium text-muted block uppercase tracking-wider">Similarity</span>
                         <span className="text-xs font-extrabold text-purple-400">
-                          {item.historical_pattern_similarity || '82.0%'}
+                          {item.historical_pattern_similarity || '—'}
                         </span>
                         <span className="text-[9px] text-muted block">Match</span>
                       </div>
@@ -576,13 +519,13 @@ export default function Dashboard() {
 
                   <div className="flex justify-between items-center text-xs border-b border-card-border/50 pb-2">
                     <span className="text-muted">Price at News Release:</span>
-                    <span className="font-bold text-foreground">${selectedPrediction.evalRes.initialPrice.toLocaleString(undefined, {minimumFractionDigits:2})}</span>
+                    <span className="font-bold text-foreground">{selectedPrediction.evalRes.initialPrice ? `$${selectedPrediction.evalRes.initialPrice.toLocaleString(undefined, {minimumFractionDigits:2})}` : "Not recorded"}</span>
                   </div>
 
                   <div className="flex justify-between items-center text-xs border-b border-card-border/50 pb-2">
-                    <span className="text-muted">Live / Verified Price:</span>
+                    <span className="text-muted">{selectedPrediction.evalRes.priceLabel}:</span>
                     <span className="font-bold text-foreground">
-                      ${selectedPrediction.evalRes.currentPrice.toLocaleString(undefined, {minimumFractionDigits:2})} 
+                      {selectedPrediction.evalRes.currentPrice ? `$${selectedPrediction.evalRes.currentPrice.toLocaleString(undefined, {minimumFractionDigits:2})}` : "—"}
                       <strong className={`ml-1 ${selectedPrediction.evalRes.actualPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                         ({selectedPrediction.evalRes.actualPct >= 0 ? '+' : ''}{selectedPrediction.evalRes.actualPct.toFixed(2)}%)
                       </strong>
@@ -680,7 +623,7 @@ export default function Dashboard() {
                           <div className="text-center">
                             <span className="text-[9px] font-medium text-muted block uppercase">Similarity</span>
                             <span className="text-xs font-extrabold text-purple-400">
-                              {item.historical_pattern_similarity || '82.0%'}
+                              {item.historical_pattern_similarity || '—'}
                             </span>
                           </div>
 
@@ -826,7 +769,11 @@ export default function Dashboard() {
             </div>
 
             <div className="flex-1 w-full h-full -ml-2">
-              {sentimentChartMode === "trend" ? (
+              {sentimentGraphData.length === 0 ? (
+                <div className="flex h-full items-center justify-center text-xs text-muted">
+                  {metrics ? "No analysed articles in the last 7 days yet." : "Loading sentiment history…"}
+                </div>
+              ) : sentimentChartMode === "trend" ? (
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart data={sentimentGraphData}>
                     <defs>
@@ -932,8 +879,8 @@ export default function Dashboard() {
               <div className="p-8 text-center text-muted">No news articles found matching your criteria.</div>
             ) : (
               filteredNews.slice(0, visibleCount).map((news) => {
-                const rawScore = news.score !== undefined && news.score !== null ? parseFloat(news.score) : 0.85;
-                const scorePct = (rawScore > 1.0 ? rawScore : rawScore * 100).toFixed(1);
+                const rawScore = news.score !== undefined && news.score !== null ? parseFloat(news.score) : NaN;
+                const scorePct = Number.isFinite(rawScore) ? `${(rawScore > 1.0 ? rawScore : rawScore * 100).toFixed(1)}%` : "—";
                 
                 return (
                   <div key={news._id} className="p-5 hover:bg-card-border/30 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -993,13 +940,24 @@ export default function Dashboard() {
                     <div className="flex flex-col items-end gap-1 mt-2 sm:mt-0 shrink-0">
                       <div className="text-right">
                         <span className="text-sm font-bold text-success">
-                          {scorePct}%
+                          {scorePct}
                         </span>
                         <span className="text-[10px] text-muted block">FinBERT Confidence</span>
                       </div>
-                      <a href={news.link} target="_blank" rel="noopener noreferrer" className="text-xs text-muted hover:text-primary transition-colors flex items-center gap-1 mt-1 cursor-pointer">
-                        Read More <ArrowUpRight className="w-3 h-3" />
-                      </a>
+                      <div className="flex items-center gap-3 mt-1">
+                        <button
+                          type="button"
+                          onClick={() => void toggleSaved(String(news._id))}
+                          title={savedIds.has(String(news._id)) ? "Remove from Saved News" : "Save to library"}
+                          className={`text-xs flex items-center gap-1 transition-colors cursor-pointer ${savedIds.has(String(news._id)) ? "text-primary" : "text-muted hover:text-primary"}`}
+                        >
+                          {savedIds.has(String(news._id)) ? <BookmarkCheck className="w-3.5 h-3.5" /> : <Bookmark className="w-3.5 h-3.5" />}
+                          {savedIds.has(String(news._id)) ? "Saved" : "Save"}
+                        </button>
+                        <a href={news.link} target="_blank" rel="noopener noreferrer" className="text-xs text-muted hover:text-primary transition-colors flex items-center gap-1 cursor-pointer">
+                          Read More <ArrowUpRight className="w-3 h-3" />
+                        </a>
+                      </div>
                     </div>
                   </div>
                 );

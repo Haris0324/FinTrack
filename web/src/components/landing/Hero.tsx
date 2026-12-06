@@ -6,7 +6,7 @@ export default function Hero() {
     <section className="pt-40 pb-20 px-6 flex flex-col items-center text-center max-w-5xl mx-auto">
       <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full border border-card-border bg-card/50 text-sm mb-8 text-muted">
         <span className="w-2 h-2 rounded-full bg-success animate-pulse"></span>
-        Live & Monitoring 10+ News Sources
+        Live & Monitoring Crypto News Every 5 Minutes
       </div>
 
       <h1 className="text-5xl md:text-7xl font-bold tracking-tight mb-6 leading-tight">
@@ -37,9 +37,9 @@ export default function Hero() {
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 w-full">
         {[
-          { value: "10+", label: "News Sources" },
-          { value: "80%", label: "Prediction Accuracy" },
-          { value: "2.4s", label: "Avg Response Time" },
+          { value: "5 min", label: "News Refresh Cycle" },
+          { value: "3h", label: "Verified Prediction Window" },
+          { value: "Public", label: "Live Accuracy Track Record" },
           { value: "24/7", label: "Live Monitoring" },
         ].map((stat, i) => (
           <div key={i} className="p-6 rounded-xl bg-card/40 border border-card-border backdrop-blur-sm flex flex-col items-center justify-center">

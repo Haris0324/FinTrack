@@ -1,0 +1,431 @@
+{
+  "version": "v3_revised_event_dataset",
+  "trained_at_utc": "2026-12-06T07:39:31.086186+00:00",
+  "train_rows": 305636,
+  "validation_rows": 64924,
+  "test_rows": 65209,
+  "train_range": [
+    "2016-01-04 13:11:30+00:00",
+    "2024-07-07 23:50:20+00:00"
+  ],
+  "test_range": [
+    "2024-12-13 17:42:42+00:00",
+    "2026-12-04 20:39:45+00:00"
+  ],
+  "n_features": 4150,
+  "recency_half_life_days": 365.0,
+  "label_maps": {
+    "direction": {
+      "BEARISH": 0,
+      "NEUTRAL": 1,
+      "BULLISH": 2
+    },
+    "impact": {
+      "LOW": 0,
+      "MEDIUM": 1,
+      "HIGH": 2
+    }
+  },
+  "metrics": {
+    "direction_3h": {
+      "validation": {
+        "accuracy_pct": 62.46,
+        "majority_baseline_accuracy_pct": 75.1,
+        "balanced_accuracy_pct": 45.95,
+        "macro_f1": 0.4391,
+        "n": 64924,
+        "coverage_vs_accuracy": [
+          {
+            "min_confidence": 0.0,
+            "coverage_pct": 100.0,
+            "n": 64924,
+            "accuracy_pct": 62.46
+          },
+          {
+            "min_confidence": 0.4,
+            "coverage_pct": 79.56,
+            "n": 51651,
+            "accuracy_pct": 68.84
+          },
+          {
+            "min_confidence": 0.5,
+            "coverage_pct": 40.21,
+            "n": 26106,
+            "accuracy_pct": 84.65
+          },
+          {
+            "min_confidence": 0.6,
+            "coverage_pct": 19.24,
+            "n": 12490,
+            "accuracy_pct": 92.19
+          },
+          {
+            "min_confidence": 0.7,
+            "coverage_pct": 9.24,
+            "n": 5998,
+            "accuracy_pct": 96.62
+          },
+          {
+            "min_confidence": 0.8,
+            "coverage_pct": 3.91,
+            "n": 2536,
+            "accuracy_pct": 98.58
+          }
+        ],
+        "auc_macro_ovr": 0.6902
+      },
+      "test": {
+        "accuracy_pct": 62.29,
+        "majority_baseline_accuracy_pct": 78.74,
+        "balanced_accuracy_pct": 41.17,
+        "macro_f1": 0.3943,
+        "n": 65209,
+        "coverage_vs_accuracy": [
+          {
+            "min_confidence": 0.0,
+            "coverage_pct": 100.0,
+            "n": 65209,
+            "accuracy_pct": 62.29
+          },
+          {
+            "min_confidence": 0.4,
+            "coverage_pct": 79.92,
+            "n": 52117,
+            "accuracy_pct": 69.28
+          },
+          {
+            "min_confidence": 0.5,
+            "coverage_pct": 44.43,
+            "n": 28971,
+            "accuracy_pct": 84.78
+          },
+          {
+            "min_confidence": 0.6,
+            "coverage_pct": 24.3,
+            "n": 15843,
+            "accuracy_pct": 92.48
+          },
+          {
+            "min_confidence": 0.7,
+            "coverage_pct": 11.72,
+            "n": 7643,
+            "accuracy_pct": 96.26
+          },
+          {
+            "min_confidence": 0.8,
+            "coverage_pct": 5.11,
+            "n": 3332,
+            "accuracy_pct": 98.53
+          }
+        ],
+        "auc_macro_ovr": 0.6649
+      }
+    },
+    "move_3h": {
+      "validation": {
+        "accuracy_pct": 70.51,
+        "majority_baseline_accuracy_pct": 75.1,
+        "balanced_accuracy_pct": 65.5,
+        "macro_f1": 0.6387,
+        "n": 64924,
+        "coverage_vs_accuracy": [
+          {
+            "min_confidence": 0.0,
+            "coverage_pct": 100.0,
+            "n": 64924,
+            "accuracy_pct": 70.51
+          },
+          {
+            "min_confidence": 0.4,
+            "coverage_pct": 100.0,
+            "n": 64924,
+            "accuracy_pct": 70.51
+          },
+          {
+            "min_confidence": 0.5,
+            "coverage_pct": 100.0,
+            "n": 64924,
+            "accuracy_pct": 70.51
+          },
+          {
+            "min_confidence": 0.6,
+            "coverage_pct": 61.85,
+            "n": 40156,
+            "accuracy_pct": 80.16
+          },
+          {
+            "min_confidence": 0.7,
+            "coverage_pct": 30.5,
+            "n": 19802,
+            "accuracy_pct": 89.53
+          },
+          {
+            "min_confidence": 0.8,
+            "coverage_pct": 12.21,
+            "n": 7924,
+            "accuracy_pct": 95.33
+          }
+        ],
+        "auc": 0.7275
+      },
+      "test": {
+        "accuracy_pct": 70.67,
+        "majority_baseline_accuracy_pct": 78.74,
+        "balanced_accuracy_pct": 64.36,
+        "macro_f1": 0.6191,
+        "n": 65209,
+        "coverage_vs_accuracy": [
+          {
+            "min_confidence": 0.0,
+            "coverage_pct": 100.0,
+            "n": 65209,
+            "accuracy_pct": 70.67
+          },
+          {
+            "min_confidence": 0.4,
+            "coverage_pct": 100.0,
+            "n": 65209,
+            "accuracy_pct": 70.67
+          },
+          {
+            "min_confidence": 0.5,
+            "coverage_pct": 100.0,
+            "n": 65209,
+            "accuracy_pct": 70.67
+          },
+          {
+            "min_confidence": 0.6,
+            "coverage_pct": 64.04,
+            "n": 41758,
+            "accuracy_pct": 80.07
+          },
+          {
+            "min_confidence": 0.7,
+            "coverage_pct": 36.24,
+            "n": 23629,
+            "accuracy_pct": 87.6
+          },
+          {
+            "min_confidence": 0.8,
+            "coverage_pct": 14.74,
+            "n": 9615,
+            "accuracy_pct": 94.57
+          }
+        ],
+        "auc": 0.7153
+      }
+    },
+    "updown_3h": {
+      "validation": {
+        "accuracy_pct": 54.07,
+        "majority_baseline_accuracy_pct": 53.76,
+        "balanced_accuracy_pct": 54.08,
+        "macro_f1": 0.54,
+        "n": 16163,
+        "coverage_vs_accuracy": [
+          {
+            "min_confidence": 0.0,
+            "coverage_pct": 100.0,
+            "n": 16163,
+            "accuracy_pct": 54.07
+          },
+          {
+            "min_confidence": 0.4,
+            "coverage_pct": 100.0,
+            "n": 16163,
+            "accuracy_pct": 54.07
+          },
+          {
+            "min_confidence": 0.5,
+            "coverage_pct": 100.0,
+            "n": 16163,
+            "accuracy_pct": 54.07
+          },
+          {
+            "min_confidence": 0.6,
+            "coverage_pct": 1.39,
+            "n": 225,
+            "accuracy_pct": 90.22
+          }
+        ],
+        "auc": 0.5339
+      },
+      "test": {
+        "accuracy_pct": 45.65,
+        "majority_baseline_accuracy_pct": 50.84,
+        "balanced_accuracy_pct": 45.72,
+        "macro_f1": 0.4557,
+        "n": 13865,
+        "coverage_vs_accuracy": [
+          {
+            "min_confidence": 0.0,
+            "coverage_pct": 100.0,
+            "n": 13865,
+            "accuracy_pct": 45.65
+          },
+          {
+            "min_confidence": 0.4,
+            "coverage_pct": 100.0,
+            "n": 13865,
+            "accuracy_pct": 45.65
+          },
+          {
+            "min_confidence": 0.5,
+            "coverage_pct": 100.0,
+            "n": 13865,
+            "accuracy_pct": 45.65
+          },
+          {
+            "min_confidence": 0.6,
+            "coverage_pct": 2.57,
+            "n": 357,
+            "accuracy_pct": 69.75
+          }
+        ],
+        "auc": 0.4782
+      }
+    },
+    "impact_3h": {
+      "validation": {
+        "accuracy_pct": 62.36,
+        "majority_baseline_accuracy_pct": 75.1,
+        "balanced_accuracy_pct": 45.57,
+        "macro_f1": 0.4398,
+        "n": 64924,
+        "coverage_vs_accuracy": [
+          {
+            "min_confidence": 0.0,
+            "coverage_pct": 100.0,
+            "n": 64924,
+            "accuracy_pct": 62.36
+          },
+          {
+            "min_confidence": 0.4,
+            "coverage_pct": 86.29,
+            "n": 56024,
+            "accuracy_pct": 66.04
+          },
+          {
+            "min_confidence": 0.5,
+            "coverage_pct": 40.19,
+            "n": 26090,
+            "accuracy_pct": 87.72
+          },
+          {
+            "min_confidence": 0.6,
+            "coverage_pct": 21.39,
+            "n": 13886,
+            "accuracy_pct": 90.58
+          },
+          {
+            "min_confidence": 0.7,
+            "coverage_pct": 9.91,
+            "n": 6432,
+            "accuracy_pct": 95.26
+          },
+          {
+            "min_confidence": 0.8,
+            "coverage_pct": 3.88,
+            "n": 2522,
+            "accuracy_pct": 98.26
+          }
+        ],
+        "auc_macro_ovr": 0.7044
+      },
+      "test": {
+        "accuracy_pct": 63.58,
+        "majority_baseline_accuracy_pct": 78.74,
+        "balanced_accuracy_pct": 44.09,
+        "macro_f1": 0.4247,
+        "n": 65209,
+        "coverage_vs_accuracy": [
+          {
+            "min_confidence": 0.0,
+            "coverage_pct": 100.0,
+            "n": 65209,
+            "accuracy_pct": 63.58
+          },
+          {
+            "min_confidence": 0.4,
+            "coverage_pct": 85.52,
+            "n": 55765,
+            "accuracy_pct": 68.35
+          },
+          {
+            "min_confidence": 0.5,
+            "coverage_pct": 44.04,
+            "n": 28715,
+            "accuracy_pct": 87.45
+          },
+          {
+            "min_confidence": 0.6,
+            "coverage_pct": 26.1,
+            "n": 17018,
+            "accuracy_pct": 91.93
+          },
+          {
+            "min_confidence": 0.7,
+            "coverage_pct": 12.23,
+            "n": 7975,
+            "accuracy_pct": 96.15
+          },
+          {
+            "min_confidence": 0.8,
+            "coverage_pct": 5.06,
+            "n": 3299,
+            "accuracy_pct": 98.33
+          }
+        ],
+        "auc_macro_ovr": 0.698
+      }
+    },
+    "return_3h": {
+      "test_mae_pct": 0.6866,
+      "test_mae_zero_baseline_pct": 0.6835,
+      "test_sign_accuracy_on_moves_pct": 46.34
+    }
+  },
+  "top_features_direction_3h": {
+    "realized_vol_60m": 0.08826000243425369,
+    "range_60m_pct": 0.041439998894929886,
+    "realized_vol_1440m": 0.04044000059366226,
+    "is_weekend": 0.039969999343156815,
+    "hour_of_day": 0.03438999876379967,
+    "realized_vol_240m": 0.03060000017285347,
+    "day_of_week": 0.03058999963104725,
+    "range_1440m_pct": 0.027310000732541084,
+    "atr14_pct": 0.027219999581575394,
+    "ret_7d_pct": 0.0264699999243021,
+    "macd_hist_pct": 0.025059999898076057,
+    "backward_return_240m_pct": 0.024609999731183052,
+    "ret_24h_pct": 0.024119999259710312,
+    "macd_pct": 0.024070000275969505,
+    "sma_7d_gap_pct": 0.024000000208616257,
+    "ret_30d_pct": 0.023970000445842743,
+    "vol_regime_ratio": 0.022929999977350235,
+    "dist_7d_low_pct": 0.0228899996727705,
+    "market_regime=bull": 0.022709999233484268,
+    "volume_24h_vs_7d": 0.022460000589489937,
+    "dist_7d_high_pct": 0.022220000624656677,
+    "rsi14": 0.022220000624656677,
+    "is_us_market_hours": 0.021880000829696655,
+    "volume_60m_vs_24h": 0.019859999418258667,
+    "market_regime_code": 0.01940000057220459,
+    "publisher_key=cryptonews.com": 0.017400000244379044,
+    "backward_return_1440m_pct": 0.01703999936580658,
+    "market_regime=sideways": 0.01689000055193901,
+    "market_regime=bear": 0.01566999964416027,
+    "backward_return_60m_pct": 0.013749999925494194,
+    "backward_return_15m_pct": 0.011230000294744968,
+    "tfidf:how much": 0.008829999715089798,
+    "tfidf:epic": 0.008829999715089798,
+    "event_type=etf_institutional": 0.008340000174939632,
+    "backward_return_5m_pct": 0.007840000092983246,
+    "tfidf:bitcoin etfs": 0.007459999993443489,
+    "tfidf:nft": 0.006909999996423721,
+    "tfidf:cpi": 0.006680000107735395,
+    "backward_return_1m_pct": 0.006140000186860561,
+    "tfidf:reveals": 0.006070000119507313
+  },
+  "seconds": 103.9
+}

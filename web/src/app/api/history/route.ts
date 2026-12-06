@@ -3,257 +3,92 @@ import connectToDatabase from '@/lib/mongoose';
 import mongoose from 'mongoose';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { getHistoricalEvents } from '@/lib/historical-events';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
-export interface HistoricalEvent {
-  id: string;
-  category: "Regulatory" | "Macro Economics" | "Market Event" | "Bitcoin" | "Adoption";
-  date: string;
-  title: string;
-  impact: string;
-  timeframe: string;
-  volatility: "High" | "Medium";
-  description: string;
-  timeline: Array<{ day: string; price: number }>;
+export type { HistoricalEvent } from '@/lib/historical-events';
+
+async function readModelMetadata(): Promise<any> {
+  for (const p of [path.join(process.cwd(), 'src', 'data', 'model_metadata.json'), path.join(process.cwd(), 'web', 'src', 'data', 'model_metadata.json')]) {
+    try {
+      return JSON.parse(await readFile(p, 'utf8'));
+    } catch {}
+  }
+  return null;
 }
 
-const MAJOR_HISTORICAL_EVENTS: HistoricalEvent[] = [
-  {
-    id: "spot-etf-2024",
-    category: "Regulatory",
-    date: "January 10, 2024",
-    title: "SEC Approves First Spot Bitcoin ETFs",
-    impact: "+18.5%",
-    timeframe: "7 days",
-    volatility: "High",
-    description: "The SEC approved 11 spot Bitcoin ETFs simultaneously, unlocking historic institutional capital access.",
-    timeline: [
-      { day: '-7d', price: 42800 },
-      { day: '-5d', price: 43400 },
-      { day: '-3d', price: 44100 },
-      { day: '-1d', price: 46150 },
-      { day: 'Event Day', price: 46600 },
-      { day: '+1d', price: 48900 },
-      { day: '+3d', price: 46200 },
-      { day: '+5d', price: 42600 },
-      { day: '+7d', price: 41200 },
-    ]
-  },
-  {
-    id: "halving-2024",
-    category: "Bitcoin",
-    date: "April 20, 2024",
-    title: "Bitcoin 4th Halving Complete",
-    impact: "+15.8%",
-    timeframe: "60 days",
-    volatility: "Medium",
-    description: "Bitcoin block reward cut from 6.25 BTC to 3.125 BTC at block 840,000, tightening supply.",
-    timeline: [
-      { day: '-7d', price: 67100 },
-      { day: '-5d', price: 63200 },
-      { day: '-3d', price: 61400 },
-      { day: '-1d', price: 63800 },
-      { day: 'Event Day', price: 64950 },
-      { day: '+1d', price: 65200 },
-      { day: '+3d', price: 66400 },
-      { day: '+5d', price: 64100 },
-      { day: '+7d', price: 63700 },
-    ]
-  },
-  {
-    id: "fed-rate-cut-2024",
-    category: "Macro Economics",
-    date: "September 18, 2024",
-    title: "Federal Reserve Delivers 50bps Interest Rate Cut",
-    impact: "+12.3%",
-    timeframe: "14 days",
-    volatility: "Medium",
-    description: "The Federal Reserve initiated monetary easing with an aggressive 50bps rate cut, triggering risk-on liquidity.",
-    timeline: [
-      { day: '-7d', price: 56700 },
-      { day: '-5d', price: 58100 },
-      { day: '-3d', price: 60200 },
-      { day: '-1d', price: 60350 },
-      { day: 'Event Day', price: 61800 },
-      { day: '+1d', price: 63200 },
-      { day: '+3d', price: 63900 },
-      { day: '+5d', price: 63400 },
-      { day: '+7d', price: 64800 },
-    ]
-  },
-  {
-    id: "ftx-collapse-2022",
-    category: "Market Event",
-    date: "November 8, 2022",
-    title: "FTX Exchange Liquidity Crisis & Collapse",
-    impact: "-24.7%",
-    timeframe: "30 days",
-    volatility: "High",
-    description: "FTX halted customer withdrawals and filed for Chapter 11 bankruptcy, causing extreme market contagion.",
-    timeline: [
-      { day: '-7d', price: 20450 },
-      { day: '-5d', price: 20200 },
-      { day: '-3d', price: 20900 },
-      { day: '-1d', price: 20600 },
-      { day: 'Event Day', price: 18500 },
-      { day: '+1d', price: 15800 },
-      { day: '+3d', price: 16800 },
-      { day: '+5d', price: 16300 },
-      { day: '+7d', price: 16600 },
-    ]
-  },
-  {
-    id: "tesla-buy-2021",
-    category: "Adoption",
-    date: "February 8, 2021",
-    title: "Tesla Discloses $1.5B Bitcoin Treasury Purchase",
-    impact: "+24.2%",
-    timeframe: "7 days",
-    volatility: "High",
-    description: "Tesla disclosed an SEC filing confirming a $1.5 billion Bitcoin purchase and plans to accept BTC payments.",
-    timeline: [
-      { day: '-7d', price: 33500 },
-      { day: '-5d', price: 35600 },
-      { day: '-3d', price: 37400 },
-      { day: '-1d', price: 38850 },
-      { day: 'Event Day', price: 46200 },
-      { day: '+1d', price: 46500 },
-      { day: '+3d', price: 47900 },
-      { day: '+5d', price: 47100 },
-      { day: '+7d', price: 48600 },
-    ]
-  },
-  {
-    id: "svb-collapse-2023",
-    category: "Macro Economics",
-    date: "March 10, 2023",
-    title: "Silicon Valley Bank Collapse & Banking Crisis",
-    impact: "+31.8%",
-    timeframe: "14 days",
-    volatility: "High",
-    description: "US regional banking crisis spurred a flight to quality into Bitcoin as an anti-fragile financial safe haven.",
-    timeline: [
-      { day: '-7d', price: 22350 },
-      { day: '-5d', price: 22400 },
-      { day: '-3d', price: 21700 },
-      { day: '-1d', price: 20300 },
-      { day: 'Event Day', price: 20150 },
-      { day: '+1d', price: 20600 },
-      { day: '+3d', price: 24200 },
-      { day: '+5d', price: 24800 },
-      { day: '+7d', price: 26800 },
-    ]
-  }
-];
+const pctNum = (v: unknown) => {
+  const n = parseFloat(String(v ?? '').replace('%', ''));
+  return Number.isFinite(n) ? n : null;
+};
 
 export async function GET() {
   try {
     await connectToDatabase();
-
-    if (!mongoose.connection.db) {
-      throw new Error("Database connection not established");
-    }
-
+    if (!mongoose.connection.db) throw new Error('Database connection not established');
     const collection = mongoose.connection.db.collection('news');
 
-    // 1. Model Metadata
-    let modelMetadata: any = null;
-    try {
-      const metaPath = path.join(process.cwd(), "src", "data", "model_metadata.json");
-      const metaContent = await readFile(metaPath, "utf8");
-      modelMetadata = JSON.parse(metaContent);
-    } catch {
-      try {
-        const metaPath = path.join(process.cwd(), "web", "src", "data", "model_metadata.json");
-        const metaContent = await readFile(metaPath, "utf8");
-        modelMetadata = JSON.parse(metaContent);
-      } catch {}
-    }
+    const [modelMetadata, historicalEvents, newsWithSimilarity] = await Promise.all([
+      readModelMetadata(),
+      getHistoricalEvents(),
+      collection
+        .find({ historical_pattern_similarity: { $exists: true } })
+        .sort({ published_at: -1, scraped_at: -1, createdAt: -1 })
+        .limit(500)
+        .toArray(),
+    ]);
 
-    const historicalEventsCount = typeof modelMetadata?.n_train_samples === "number"
-      ? modelMetadata.n_train_samples
-      : 64835;
-
-    // 2. Query active news with historical pattern similarities
     const twentyFourHoursAgo = new Date(Date.now() - 24 * 3600 * 1000);
+    const sims = newsWithSimilarity.map((n: any) => pctNum(n.historical_pattern_similarity)).filter((v): v is number => v !== null);
+    const similarEventsToday = newsWithSimilarity.filter((n: any) => new Date(n.published_at || n.scraped_at || n.createdAt) >= twentyFourHoursAgo).length;
 
-    const newsWithSimilarity = await collection.find({
-      historical_pattern_similarity: { $exists: true }
-    }).sort({ published_at: -1, scraped_at: -1, createdAt: -1 }).toArray();
+    // training-data coverage, from the model metadata the trainer writes
+    const start = modelMetadata?.train_start || modelMetadata?.data_start || null;
+    const endDate = modelMetadata?.train_end || modelMetadata?.data_end || null;
+    const dataCoverage = start
+      ? `${String(start).slice(0, 10)} → ${endDate ? String(endDate).slice(0, 10) : 'now'}`
+      : null;
 
-    let totalSimSum = 0;
-    let countWithSim = 0;
-    let similarEventsToday = 0;
-
-    for (const item of newsWithSimilarity) {
-      const simStr = item.historical_pattern_similarity;
-      if (simStr) {
-        const num = parseFloat(String(simStr).replace('%', ''));
-        if (!isNaN(num)) {
-          totalSimSum += num;
-          countWithSim++;
-        }
-      }
-      const itemDate = new Date(item.published_at || item.scraped_at || item.createdAt);
-      if (itemDate >= twentyFourHoursAgo) {
-        similarEventsToday++;
-      }
-    }
-
-    const avgMatchRate = countWithSim > 0
-      ? `${(totalSimSum / countWithSim).toFixed(1)}%`
-      : '86.2%';
-
-    // 3. Similar Current Events from real MongoDB news
-    const similarEvents = newsWithSimilarity.slice(0, 8).map(item => {
+    const similarEvents = newsWithSimilarity.slice(0, 8).map((item: any) => {
       const pubDate = new Date(item.published_at || item.scraped_at || item.createdAt || Date.now());
-      const dateFormatted = pubDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-      const simVal = item.historical_pattern_similarity || '84.0%';
-      const confVal = item.score ? `${Math.round(item.score * 100)}%` : '85%';
-      const impactVal = item.estimated_price_change_pct || '+0.00%';
-
-      let category = "General";
+      const sim = pctNum(item.historical_pattern_similarity);
+      const probs = Object.values(item.direction_probabilities || {}).filter((v): v is number => typeof v === 'number');
+      const conf = probs.length ? Math.max(...probs) : typeof item.score === 'number' ? item.score : null;
       const rel = String(item.relevance || '').toLowerCase();
-      if (rel.includes("bitcoin")) category = "Bitcoin";
-      else if (rel.includes("global") || rel.includes("macro")) category = "Macro Economics";
-      else if (rel.includes("crypto")) category = "Crypto Market";
-      else category = "Market Event";
-
+      const category = rel.includes('bitcoin') ? 'Bitcoin' : rel.includes('global') || rel.includes('macro') ? 'Macro Economics' : rel.includes('crypto') ? 'Crypto Market' : 'Market Event';
       return {
         _id: item._id.toString(),
-        date: dateFormatted,
-        match: `${simVal} Match`,
-        similarityNum: parseFloat(String(simVal).replace('%', '')) || 80,
+        date: pubDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+        match: sim !== null ? `${sim.toFixed(1)}% Match` : 'Match n/a',
+        similarityNum: sim ?? 0,
         title: item.title,
-        impact: impactVal,
-        direction: item.predicted_direction || 'BULLISH',
-        confidence: confVal,
-        source: item.source || 'News Feed',
+        impact: item.estimated_price_change_pct || '—',
+        direction: item.predicted_direction || 'NEUTRAL',
+        confidence: conf !== null ? `${Math.round(conf <= 1 ? conf * 100 : conf)}%` : '—',
+        source: item.source || 'Unknown source',
         sentiment: item.sentiment || 'NEUTRAL',
         category,
-        link: item.link
+        link: item.link,
       };
     });
 
-    return NextResponse.json({
-      stats: {
-        historicalEventsCount,
-        dataCoverage: "5+ Years",
-        patternMatchRate: avgMatchRate,
-        similarEventsToday: similarEventsToday || newsWithSimilarity.length,
+    return NextResponse.json(
+      {
+        stats: {
+          historicalEventsCount: typeof modelMetadata?.n_train_samples === 'number' ? modelMetadata.n_train_samples : null,
+          dataCoverage,
+          patternMatchRate: sims.length ? `${(sims.reduce((a, b) => a + b, 0) / sims.length).toFixed(1)}%` : null,
+          similarEventsToday,
+        },
+        historicalEvents,
+        similarEvents,
       },
-      historicalEvents: MAJOR_HISTORICAL_EVENTS,
-      similarEvents,
-    }, {
-      headers: {
-        'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
-      },
-    });
-
+      { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate' } }
+    );
   } catch (error) {
-    console.error("Error fetching historical patterns:", error);
-    return NextResponse.json({ error: "Failed to fetch historical patterns data" }, { status: 500 });
+    console.error('Error fetching historical patterns:', error);
+    return NextResponse.json({ error: 'Failed to fetch historical patterns data' }, { status: 500 });
   }
 }

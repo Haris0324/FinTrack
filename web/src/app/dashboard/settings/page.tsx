@@ -11,7 +11,7 @@ import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   NotificationPreferences,
 } from "@/lib/notifications";
-import { requestAndSyncWebPushPermission } from "@/lib/web-push-client";
+import { requestAndSyncWebPushPermission, disableWebPushOnThisDevice } from "@/lib/web-push-client";
 import { signOut, useSession } from "next-auth/react";
 import toast from "react-hot-toast";
 import { motion } from "framer-motion";
@@ -54,7 +54,7 @@ export default function SettingsPage() {
   const [waChannelInfo, setWaChannelInfo] = useState({
     enabled: true,
     name: "FinTrack Official BTC Signals",
-    url: "https://whatsapp.com/channel/0029VbFinTrackSignals",
+    url: "",
   });
 
   useEffect(() => {
@@ -764,6 +764,7 @@ export default function SettingsPage() {
             }
           } else {
             setNotifPrefs(p => ({ ...p, channels: { ...p.channels, webPush: false } }));
+            await disableWebPushOnThisDevice();
           }
         };
 

@@ -67,12 +67,12 @@ async function writeAllowed(userId: string): Promise<boolean> {
     TradeQuoteRateLimit.findOneAndUpdate(
       { _id: `history:${userId}:minute:${window}` },
       { $inc: { count: 1 }, $setOnInsert: { expiresAt: new Date((window + 1) * 60_000 + 120_000) } },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
+      { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
     ).lean(),
     TradeQuoteRateLimit.findOneAndUpdate(
       { _id: `history:app:minute:${window}` },
       { $inc: { count: 1 }, $setOnInsert: { expiresAt: new Date((window + 1) * 60_000 + 120_000) } },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
+      { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
     ).lean(),
   ]);
   return Boolean(user && user.count <= 12 && app && app.count <= 240);
@@ -85,12 +85,12 @@ async function readAllowed(userId: string): Promise<boolean> {
     TradeQuoteRateLimit.findOneAndUpdate(
       { _id: `history-read:${userId}:minute:${window}` },
       { $inc: { count: 1 }, $setOnInsert: { expiresAt: new Date((window + 1) * 60_000 + 120_000) } },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
+      { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
     ).lean(),
     TradeQuoteRateLimit.findOneAndUpdate(
       { _id: `history-read:app:minute:${window}` },
       { $inc: { count: 1 }, $setOnInsert: { expiresAt: new Date((window + 1) * 60_000 + 120_000) } },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
+      { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
     ).lean(),
   ]);
   return Boolean(user && user.count <= 30 && app && app.count <= 600);
@@ -168,7 +168,7 @@ export async function POST(request: Request) {
       doc = await SwapTradeHistory.findOneAndUpdate(
         { userId, txHash: trade.txHash },
         { $setOnInsert: { ...trade, userId, createdAt: new Date() } },
-        { upsert: true, new: true, setDefaultsOnInsert: true },
+        { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
       ).lean();
     } catch (error) {
       if (!isDuplicateKeyError(error)) throw error;

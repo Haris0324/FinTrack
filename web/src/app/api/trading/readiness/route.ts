@@ -79,7 +79,7 @@ async function incrementLimit(key: string, windowEnd: number, limit: number): Pr
   const counter = await TradeQuoteRateLimit.findOneAndUpdate(
     { _id: key },
     { $inc: { count: 1 }, $setOnInsert: { expiresAt: new Date(windowEnd + 120_000) } },
-    { upsert: true, new: true, setDefaultsOnInsert: true },
+    { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
   ).lean();
   return Boolean(counter && counter.count <= limit);
 }

@@ -117,11 +117,11 @@ export default function SignUp() {
   const features = [
     {
       title: "Real-time News Analysis",
-      description: "Monitor 10+ sources with AI sentiment detection",
+      description: "Curated crypto and financial feeds with AI sentiment detection",
     },
     {
       title: "ML-Powered Predictions",
-      description: "80% accuracy in price movement predictions",
+      description: "3-hour BTC direction predictions with a public, verified track record",
     },
     {
       title: "Instant Alerts",
@@ -304,7 +304,7 @@ export default function SignUp() {
                 }`}
               />
               <label htmlFor="terms" className="text-xs text-muted">
-                I agree to Fintrack's <Link href="#" className="text-primary hover:underline">Terms of Service</Link> and <Link href="#" className="text-primary hover:underline">Privacy Policy</Link>
+                I agree to Fintrack's <Link href="/terms" target="_blank" className="text-primary hover:underline">Terms of Service</Link> and <Link href="/privacy" target="_blank" className="text-primary hover:underline">Privacy Policy</Link>
               </label>
             </div>
             {errors.terms && (

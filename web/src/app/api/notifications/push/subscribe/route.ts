@@ -6,6 +6,7 @@ import User from '@/models/User';
 import ActivityLog from '@/models/ActivityLog';
 import { mergeNotificationPreferences } from '@/lib/notifications';
 import { headers } from 'next/headers';
+import { isRealPushSubscription, userPushSubscriptions, webPushConfigured } from '@/lib/web-push-server';
 
 export async function POST(req: Request) {
   try {
@@ -23,16 +24,29 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'User not found' }, { status: 404 });
     }
 
-    user.pushSubscription = subscription || {
-      browserGranted: permission === 'granted',
-      updatedAt: new Date().toISOString(),
-    };
+    // Keep every real browser subscription (multi-device); drop it when the
+    // user turns push off. Legacy single field kept for older code paths.
+    const existing: any[] = Array.isArray(user.pushSubscriptions) ? user.pushSubscriptions : [];
+    if (isRealPushSubscription(subscription)) {
+      const others = existing.filter((s) => s?.endpoint !== subscription.endpoint);
+      user.pushSubscriptions = [...others, { ...subscription, addedAt: new Date().toISOString() }].slice(-10);
+      user.pushSubscription = subscription;
+    } else if (body.unsubscribeEndpoint) {
+      user.pushSubscriptions = existing.filter((s) => s?.endpoint !== body.unsubscribeEndpoint);
+      if (user.pushSubscription?.endpoint === body.unsubscribeEndpoint) user.pushSubscription = null;
+    } else if (!user.pushSubscription || !isRealPushSubscription(user.pushSubscription)) {
+      user.pushSubscription = {
+        browserGranted: permission === 'granted',
+        updatedAt: new Date().toISOString(),
+      };
+    }
+    user.markModified('pushSubscriptions');
 
     const hasVerifiedPhone = Boolean(user.phone && user.phoneVerified);
     const merged = mergeNotificationPreferences(user.notificationPreferences, hasVerifiedPhone);
-    if (permission === 'granted') {
+    if (permission === 'granted' && !body.unsubscribeEndpoint) {
       merged.channels.webPush = true;
-    } else if (permission === 'denied') {
+    } else if (permission === 'denied' || body.disable === true) {
       merged.channels.webPush = false;
     }
     user.notificationPreferences = merged;
@@ -53,6 +67,8 @@ export async function POST(req: Request) {
     return NextResponse.json({
       success: true,
       webPushEnabled: merged.channels.webPush,
+      serverPushReady: webPushConfigured() && userPushSubscriptions(user).length > 0,
+      devices: userPushSubscriptions(user).length,
     });
   } catch (error) {
     console.error('Push subscription error:', error);

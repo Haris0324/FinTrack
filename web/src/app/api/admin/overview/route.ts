@@ -1,3 +1,4 @@
+import { getWhatsAppChannelInfo, resolveChannelUrl } from "@/lib/whatsapp-provider";
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth-options";
@@ -23,10 +24,11 @@ type AdminConfig = {
   whatsappWebhookUrl?: string;
   whatsappAutoBroadcast?: boolean;
   batchDigestIntervalMins?: number;
+  priceAlertThresholdPct?: number;
 };
 type ModelMetadata = {
   version?: string; direction_accuracy?: number; impact_accuracy?: number;
-  n_train_samples?: number; n_features?: number; direction_threshold?: number;
+  n_train_samples?: number; direction_majority_baseline?: number; direction_balanced_accuracy?: number; n_features?: number; direction_threshold?: number;
   high_impact_threshold?: number; status?: string;
 };
 type PipelineRuntime = { [key: string]: unknown; status?: string; startedAt?: Date; completedAt?: Date; durationMs?: number; articlesInserted?: number; errorCount?: number; lastErrorType?: string | null; notificationErrorType?: string | null };
@@ -105,6 +107,12 @@ export async function GET() {
       };
     });
 
+    const engineAgg = await mongoose.connection.db!
+      .collection("news")
+      .aggregate([{ $group: { _id: { $ifNull: ["$prediction_engine", "not recorded"] }, count: { $sum: 1 } } }, { $sort: { count: -1 } }])
+      .toArray();
+    const predictionEngines = engineAgg.map((e: any) => ({ engine: String(e._id), count: e.count }));
+
     let model: ModelMetadata | null = null;
     try {
       model = JSON.parse(await readFile(path.join(process.cwd(), "src", "data", "model_metadata.json"), "utf8"));
@@ -145,10 +153,12 @@ export async function GET() {
         alertEmail: config?.alertEmail || session?.user?.email || "",
         whatsappChannelEnabled: config?.whatsappChannelEnabled ?? true,
         whatsappChannelName: config?.whatsappChannelName || "FinTrack Official BTC Signals",
-        whatsappChannelUrl: config?.whatsappChannelUrl || process.env.NEXT_PUBLIC_WHATSAPP_CHANNEL_URL || "https://whatsapp.com/channel/0029VbFinTrackSignals",
+        whatsappChannelUrl: resolveChannelUrl(config?.whatsappChannelUrl) || "",
+        whatsappProvider: getWhatsAppChannelInfo(config),
         whatsappWebhookUrl: config?.whatsappWebhookUrl || "",
         whatsappAutoBroadcast: config?.whatsappAutoBroadcast ?? true,
         batchDigestIntervalMins: typeof config?.batchDigestIntervalMins === "number" ? config.batchDigestIntervalMins : 60,
+        priceAlertThresholdPct: typeof config?.priceAlertThresholdPct === "number" ? config.priceAlertThresholdPct : 3,
       },
       whatsappBroadcasts: whatsappBroadcasts.map(b => ({ ...b, _id: String(b._id) })),
       verifiedWhatsappUsers,
@@ -156,6 +166,8 @@ export async function GET() {
       model: model ? {
         version: model.version || "Unknown",
         directionAccuracy: typeof model.direction_accuracy === "number" ? model.direction_accuracy : null,
+        directionBaseline: typeof model.direction_majority_baseline === "number" ? model.direction_majority_baseline : null,
+        balancedAccuracy: typeof model.direction_balanced_accuracy === "number" ? model.direction_balanced_accuracy : null,
         impactAccuracy: typeof model.impact_accuracy === "number" ? model.impact_accuracy : null,
         trainingSamples: model.n_train_samples ?? null,
         featureCount: model.n_features ?? null,
@@ -163,6 +175,7 @@ export async function GET() {
         highImpactThreshold: model.high_impact_threshold ?? null,
         status: model.status || "Unknown",
       } : null,
+      predictionEngines,
     }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("Admin overview error:", error);
