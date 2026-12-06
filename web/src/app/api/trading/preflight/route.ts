@@ -5,13 +5,14 @@ import { authOptions } from "@/lib/auth-options";
 import { isCurrentAdmin } from "@/lib/admin-auth";
 import { isValidBitcoinMainnetAddress } from "@/lib/bitcoin-address";
 import connectToDatabase from "@/lib/mongoose";
+import { thornodeFetch } from "@/lib/thornode";
 import { readBoundedTradingJson } from "@/lib/trading-http";
 import TradeQuoteRateLimit from "@/models/TradeQuoteRateLimit";
 
 export const dynamic = "force-dynamic";
 
 const BASE_UNITS = BigInt(100_000_000);
-const THORNODE_INBOUND_ENDPOINT = "https://thornode.ninerealms.com/thorchain/inbound_addresses";
+const THORNODE_INBOUND_PATH = "/thorchain/inbound_addresses";
 const ETHEREUM_RPC = "https://ethereum-rpc.publicnode.com";
 type JsonRecord = Record<string, unknown>;
 
@@ -39,10 +40,7 @@ async function incrementLimit(key: string, windowEnd: number, limit: number): Pr
 
 async function fetchInboundRows(): Promise<unknown[] | null> {
   try {
-    const response = await fetch(THORNODE_INBOUND_ENDPOINT, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(6_000),
-    });
+    const response = await thornodeFetch(THORNODE_INBOUND_PATH, 6_000);
     if (!response.ok) return null;
     const value = await readBoundedTradingJson(response);
     return Array.isArray(value) ? value : null;

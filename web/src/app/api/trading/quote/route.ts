@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth-options";
 import connectToDatabase from "@/lib/mongoose";
 import TradeQuoteRateLimit from "@/models/TradeQuoteRateLimit";
 import { keccak256, type Hex } from "viem";
+import { thornodeFetch, thorchainNetworkStatus } from "@/lib/thornode";
 import { readBoundedTradingJson } from "@/lib/trading-http";
 import { checkEthereumDestination } from "@/lib/ethereum-destination-check";
 import { isValidBitcoinMainnetAddress } from "@/lib/bitcoin-address";
@@ -11,8 +12,7 @@ import { normalizeBitcoinMainnetAddress } from "@/lib/bitcoin-address-normalize"
 
 export const dynamic = "force-dynamic";
 
-const THORNODE_INBOUND_ENDPOINT = "https://thornode.ninerealms.com/thorchain/inbound_addresses";
-const THORNODE_QUOTE_ENDPOINT = "https://thornode.ninerealms.com/thorchain/quote/swap";
+const THORNODE_INBOUND_PATH = "/thorchain/inbound_addresses";
 const ETHEREUM_RPC = "https://ethereum-rpc.publicnode.com";
 const BASE_UNITS = BigInt(100_000_000);
 const ASSET_PAIRS = {
@@ -192,26 +192,31 @@ async function incrementLimit(key: string, windowEnd: number, limit: number): Pr
 }
 
 async function callThorchainQuote(fromAsset: string, toAsset: string, amount: string, destination: string, slippageBps: number): Promise<unknown> {
-  const url = new URL(THORNODE_QUOTE_ENDPOINT);
-  url.searchParams.set("from_asset", fromAsset);
-  url.searchParams.set("to_asset", toAsset);
-  url.searchParams.set("amount", amount);
-  url.searchParams.set("destination", destination);
-  url.searchParams.set("streaming_interval", "1");
-  url.searchParams.set("streaming_quantity", "0");
-  url.searchParams.set("liquidity_tolerance_bps", String(slippageBps));
-  const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(8_000) });
-  if (!response.ok) throw new Error(response.status === 429 || response.status >= 500 ? "QUOTE_PROVIDER_UNAVAILABLE" : "QUOTE_PROVIDER_REJECTED");
+  const url = new URLSearchParams();
+  url.set("from_asset", fromAsset);
+  url.set("to_asset", toAsset);
+  url.set("amount", amount);
+  url.set("destination", destination);
+  url.set("streaming_interval", "1");
+  url.set("streaming_quantity", "0");
+  url.set("liquidity_tolerance_bps", String(slippageBps));
+  const response = await thornodeFetch(`/thorchain/quote/swap?${url.toString()}`, 8_000);
+  if (!response.ok) {
+    if (response.status !== 429 && response.status < 500) {
+      // THORChain explains rejections in the body; a halted chain must be reported as such, not as a bad amount.
+      const detail = await readBoundedTradingJson(response).catch(() => null);
+      const message = isRecord(detail) && typeof detail.message === "string" ? detail.message : "";
+      if (/trading is halted|trading paused|halted/i.test(message)) throw new Error("THORCHAIN_TRADING_HALTED");
+    }
+    throw new Error(response.status === 429 || response.status >= 500 ? "QUOTE_PROVIDER_UNAVAILABLE" : "QUOTE_PROVIDER_REJECTED");
+  }
   const quote: unknown = await readBoundedTradingJson(response);
   if (!isRecord(quote) || quote.error || quote.code) throw new Error("QUOTE_PROVIDER_REJECTED");
   return quote;
 }
 
 async function getEthereumInbound(): Promise<EthereumInbound> {
-  const response = await fetch(THORNODE_INBOUND_ENDPOINT, {
-    cache: "no-store",
-    signal: AbortSignal.timeout(5_000),
-  });
+  const response = await thornodeFetch(THORNODE_INBOUND_PATH, 5_000);
   if (!response.ok) throw new Error("INBOUND_PROVIDER_UNAVAILABLE");
   const inbound: unknown = await readBoundedTradingJson(response);
   if (!Array.isArray(inbound)) throw new Error("INBOUND_PROVIDER_REJECTED");
@@ -239,10 +244,7 @@ async function getEthereumInbound(): Promise<EthereumInbound> {
 }
 
 async function getBitcoinInbound(): Promise<string> {
-  const response = await fetch(THORNODE_INBOUND_ENDPOINT, {
-    cache: "no-store",
-    signal: AbortSignal.timeout(5_000),
-  });
+  const response = await thornodeFetch(THORNODE_INBOUND_PATH, 5_000);
   if (!response.ok) throw new Error("INBOUND_PROVIDER_UNAVAILABLE");
   const inbound: unknown = await readBoundedTradingJson(response);
   if (!Array.isArray(inbound)) throw new Error("INBOUND_PROVIDER_REJECTED");
@@ -332,6 +334,16 @@ export async function POST(request: Request) {
     ]);
     if (!userAllowed || !appAllowed) {
       return NextResponse.json({ error: "Quote limit reached. Wait a little before requesting another quote." }, { status: 429 });
+    }
+
+    const networkStatus = await thorchainNetworkStatus([pair.fromSymbol, pair.toSymbol]).catch(() => null);
+    const pausedChains = (networkStatus || []).filter((c) => !c.tradingOpen).map((c) => c.chain);
+    if (pausedChains.length) {
+      return NextResponse.json({
+        error: `THORChain has currently paused trading on ${pausedChains.join(" and ")} (network-wide, not a FinTrack setting). Quotes resume automatically when THORChain re-opens the chain.`,
+        code: "THORCHAIN_TRADING_HALTED",
+        pausedChains,
+      }, { status: 503 });
     }
 
     const requestedDestination = normalizeDestination(body.destination, pair.toSymbol);
@@ -425,6 +437,12 @@ export async function POST(request: Request) {
     }
     if (message === "QUOTE_AMOUNT_BELOW_RECOMMENDED_MINIMUM") {
       return NextResponse.json({ error: "This amount is below THORChain's current recommended minimum to cover swap and potential refund fees. Increase the amount and request a fresh quote." }, { status: 422 });
+    }
+    if (message === "THORCHAIN_TRADING_HALTED") {
+      return NextResponse.json({
+        error: "THORChain has currently paused trading for this pair (network-wide, not a FinTrack setting). Quotes resume automatically when THORChain re-opens the chain.",
+        code: "THORCHAIN_TRADING_HALTED",
+      }, { status: 503 });
     }
     if (message === "QUOTE_PROVIDER_REJECTED") {
       return NextResponse.json({ error: "The provider could not quote this trade. Check the amount and try again." }, { status: 422 });
