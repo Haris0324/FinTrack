@@ -23,6 +23,7 @@ type AdminConfig = {
   whatsappChannelUrl?: string;
   whatsappWebhookUrl?: string;
   whatsappAutoBroadcast?: boolean;
+  whatsappBroadcastLevel?: string;
   batchDigestIntervalMins?: number;
   priceAlertThresholdPct?: number;
 };
@@ -113,6 +114,23 @@ export async function GET() {
       .toArray();
     const predictionEngines = engineAgg.map((e: any) => ({ engine: String(e._id), count: e.count }));
 
+    // relevance filter audit: articles skipped in the last 3 days (TTL collection written by the scraper)
+    const filteredCol = mongoose.connection.db!.collection("filtered_news");
+    const [filteredCount, filteredRecent, cumulative] = await Promise.all([
+      filteredCol.countDocuments({}),
+      filteredCol.find({}, { projection: { title: 1, source: 1, reasons: 1, score: 1, filteredAt: 1, link: 1 } }).sort({ filteredAt: -1 }).limit(8).toArray(),
+      mongoose.connection.db!.collection("pipelinestats").findOne({ _id: "cumulative_stats" } as any),
+    ]);
+    const relevanceFilter = {
+      skippedLast3Days: filteredCount,
+      skippedAllTime: typeof (cumulative as any)?.articlesFiltered === "number" ? (cumulative as any).articlesFiltered : null,
+      recent: filteredRecent.map((f: any) => ({
+        title: String(f.title || ""), source: String(f.source || ""), link: f.link || "",
+        reasons: Array.isArray(f.reasons) ? f.reasons : [], score: typeof f.score === "number" ? f.score : null,
+        at: f.filteredAt ? new Date(f.filteredAt).toISOString() : null,
+      })),
+    };
+
     let model: ModelMetadata | null = null;
     try {
       model = JSON.parse(await readFile(path.join(process.cwd(), "src", "data", "model_metadata.json"), "utf8"));
@@ -157,6 +175,7 @@ export async function GET() {
         whatsappProvider: getWhatsAppChannelInfo(config),
         whatsappWebhookUrl: config?.whatsappWebhookUrl || "",
         whatsappAutoBroadcast: config?.whatsappAutoBroadcast ?? true,
+        whatsappBroadcastLevel: config?.whatsappBroadcastLevel || "high",
         batchDigestIntervalMins: typeof config?.batchDigestIntervalMins === "number" ? config.batchDigestIntervalMins : 60,
         priceAlertThresholdPct: typeof config?.priceAlertThresholdPct === "number" ? config.priceAlertThresholdPct : 3,
       },
@@ -176,6 +195,7 @@ export async function GET() {
         status: model.status || "Unknown",
       } : null,
       predictionEngines,
+      relevanceFilter,
     }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("Admin overview error:", error);

@@ -22,6 +22,7 @@ export async function PUT(request: Request) {
       whatsappChannelUrl,
       whatsappWebhookUrl,
       whatsappAutoBroadcast,
+      whatsappBroadcastLevel,
       batchDigestIntervalMins,
       priceAlertThresholdPct,
     } = body as Record<string, unknown>;
@@ -59,6 +60,8 @@ export async function PUT(request: Request) {
 
     const waEnabled = typeof whatsappChannelEnabled === "boolean" ? whatsappChannelEnabled : true;
     const waAuto = typeof whatsappAutoBroadcast === "boolean" ? whatsappAutoBroadcast : true;
+    // which predictions the pipeline posts to the WhatsApp channel: high impact only (default), medium+ or all
+    const waLevel = whatsappBroadcastLevel === "medium" || whatsappBroadcastLevel === "all" ? whatsappBroadcastLevel : "high";
     const waName =
       typeof whatsappChannelName === "string" && whatsappChannelName.trim()
         ? whatsappChannelName.trim()
@@ -116,6 +119,7 @@ export async function PUT(request: Request) {
           whatsappChannelUrl: waUrl,
           whatsappWebhookUrl: waWebhook,
           whatsappAutoBroadcast: waAuto,
+          whatsappBroadcastLevel: waLevel,
           batchDigestIntervalMins: batchMins,
           priceAlertThresholdPct: priceAlertPct,
           updatedAt: new Date(),

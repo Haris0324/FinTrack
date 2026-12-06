@@ -171,7 +171,7 @@ export function classifyImpactTier(
   if (rawImpact === 'HIGH IMPACT' || numericMove >= highThresholdPct) {
     return 'HIGH IMPACT';
   }
-  if (numericMove >= mediumThresholdPct) {
+  if (rawImpact === 'MEDIUM IMPACT' || numericMove >= mediumThresholdPct) {
     return 'MEDIUM IMPACT';
   }
   return 'LOW IMPACT';
