@@ -62,6 +62,39 @@ export default function SettingsPage() {
     fetchNotificationPrefs();
   }, []);
 
+  // Every switch / chip in the Notifications tab is saved to the profile immediately.
+  // If the server refuses the change, the previous value is restored.
+  const [notifSaveState, setNotifSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const notifSaveSeq = useRef(0);
+  const persistNotifPrefs = async (next: NotificationPreferences, prev: NotificationPreferences, label: string) => {
+    const seq = ++notifSaveSeq.current;
+    setNotifPrefs(next);
+    setNotifSaveState("saving");
+    try {
+      const res = await fetch('/api/notifications/preferences', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ preferences: next }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Failed to save');
+      if (seq === notifSaveSeq.current) {
+        setNotifPrefs(data.preferences);
+        setNotifSaveState("saved");
+      }
+      toast.success(`${label} saved`, { id: 'notif-autosave' });
+    } catch (err) {
+      if (seq === notifSaveSeq.current) {
+        setNotifPrefs(prev);
+        setNotifSaveState("error");
+      }
+      toast.error(err instanceof Error && err.message !== 'Failed to save' ? err.message : `Could not save ${label.toLowerCase()}`, { id: 'notif-autosave' });
+    }
+  };
+  const updateNotifPrefs = (fn: (p: NotificationPreferences) => NotificationPreferences, label: string) => {
+    void persistNotifPrefs(fn(notifPrefs), notifPrefs, label);
+  };
+
   const fetchNotificationPrefs = async () => {
     try {
       const res = await fetch('/api/notifications/preferences', { cache: 'no-store' });
@@ -753,19 +786,17 @@ export default function SettingsPage() {
         };
 
         const togglePushInSettings = async (checked: boolean) => {
+          const prev = notifPrefs;
           if (checked) {
             const perm = await requestAndSyncWebPushPermission();
-            if (perm.granted) {
-              setNotifPrefs(p => ({ ...p, channels: { ...p.channels, webPush: true } }));
-              toast.success('Browser Web Push enabled!');
-            } else {
-              setNotifPrefs(p => ({ ...p, channels: { ...p.channels, webPush: false } }));
+            if (!perm.granted) {
               toast.error('Please allow browser notifications to enable Web Push');
+              return;
             }
           } else {
-            setNotifPrefs(p => ({ ...p, channels: { ...p.channels, webPush: false } }));
             await disableWebPushOnThisDevice();
           }
+          await persistNotifPrefs({ ...prev, channels: { ...prev.channels, webPush: checked } }, prev, `Push notifications ${checked ? 'on' : 'off'}`);
         };
 
         return (
@@ -785,7 +816,7 @@ export default function SettingsPage() {
                   channelUrl={waChannelInfo.url}
                   isEnabledInPrefs={notifPrefs.channels.whatsapp}
                   onToggleChannelPref={(val) =>
-                    setNotifPrefs(p => ({ ...p, channels: { ...p.channels, whatsapp: val } }))
+                    updateNotifPrefs(p => ({ ...p, channels: { ...p.channels, whatsapp: val } }), `WhatsApp alerts ${val ? 'on' : 'off'}`)
                   }
                   onVerified={(newPhone) => {
                     setProfile((prev: any) => ({ ...prev, phone: newPhone, phoneVerified: true }));
@@ -806,7 +837,7 @@ export default function SettingsPage() {
                     title: "Email Alerts",
                     desc: "Receive high-impact news and XGBoost predictions via email",
                     checked: notifPrefs.channels.email,
-                    onChange: (val: boolean) => setNotifPrefs(p => ({ ...p, channels: { ...p.channels, email: val } })),
+                    onChange: (val: boolean) => updateNotifPrefs(p => ({ ...p, channels: { ...p.channels, email: val } }), `Email alerts ${val ? 'on' : 'off'}`),
                   },
                   {
                     key: "webPush" as const,
@@ -820,40 +851,44 @@ export default function SettingsPage() {
                     title: "Weekly Report",
                     desc: "Summary of market sentiment and predictions",
                     checked: notifPrefs.channels.weeklyReport,
-                    onChange: (val: boolean) => setNotifPrefs(p => ({ ...p, channels: { ...p.channels, weeklyReport: val } })),
+                    onChange: (val: boolean) => updateNotifPrefs(p => ({ ...p, channels: { ...p.channels, weeklyReport: val } }), `Weekly report ${val ? 'on' : 'off'}`),
                   },
                   {
                     key: "priceAlerts" as const,
                     title: "Price Alerts",
                     desc: "Notifications for significant Bitcoin price movements",
                     checked: notifPrefs.channels.priceAlerts,
-                    onChange: (val: boolean) => setNotifPrefs(p => ({ ...p, channels: { ...p.channels, priceAlerts: val } })),
+                    onChange: (val: boolean) => updateNotifPrefs(p => ({ ...p, channels: { ...p.channels, priceAlerts: val } }), `Price alerts ${val ? 'on' : 'off'}`),
                   },
                   {
                     key: "newsDigest" as const,
                     title: "News Digest",
                     desc: "Batched digest of medium & low impact crypto news",
                     checked: notifPrefs.channels.newsDigest,
-                    onChange: (val: boolean) => setNotifPrefs(p => ({ ...p, channels: { ...p.channels, newsDigest: val } })),
+                    onChange: (val: boolean) => updateNotifPrefs(p => ({ ...p, channels: { ...p.channels, newsDigest: val } }), `News digest ${val ? 'on' : 'off'}`),
                   },
                   {
                     key: "systemUpdates" as const,
                     title: "System Updates",
                     desc: "Updates about model accuracy & pipeline health",
                     checked: notifPrefs.channels.systemUpdates,
-                    onChange: (val: boolean) => setNotifPrefs(p => ({ ...p, channels: { ...p.channels, systemUpdates: val } })),
+                    onChange: (val: boolean) => updateNotifPrefs(p => ({ ...p, channels: { ...p.channels, systemUpdates: val } }), `System updates ${val ? 'on' : 'off'}`),
                   },
                 ].map((item) => (
-                  <div key={item.key} className="flex items-center justify-between p-4 rounded-lg border border-card-border hover:bg-card-border/30 transition-colors">
-                    <div>
+                  <div key={item.key} className="flex items-center justify-between gap-4 p-4 rounded-lg border border-card-border hover:bg-card-border/30 transition-colors">
+                    <div className="min-w-0">
                       <h4 className="text-sm font-semibold text-foreground mb-1">{item.title}</h4>
                       <p className="text-xs text-muted">{item.desc}</p>
                     </div>
-                    <label className="relative inline-flex items-center cursor-pointer">
+                    <label className="relative inline-flex shrink-0 items-center cursor-pointer">
                       <input
                         type="checkbox"
+                        role="switch"
+                        aria-label={item.title}
+                        data-testid={`notif-${item.key}`}
                         className="sr-only peer"
                         checked={item.checked}
+                        disabled={notifSaveState === "saving"}
                         onChange={(e) => item.onChange(e.target.checked)}
                       />
                       <div className="w-9 h-5 bg-card-border peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-primary"></div>
@@ -870,7 +905,7 @@ export default function SettingsPage() {
                   </label>
                   <select
                     value={notifPrefs.batchingMode}
-                    onChange={(e) => setNotifPrefs(p => ({ ...p, batchingMode: e.target.value as BatchingMode }))}
+                    onChange={(e) => updateNotifPrefs(p => ({ ...p, batchingMode: e.target.value as BatchingMode }), 'Alert batching')}
                     className="w-full bg-card border border-card-border rounded-lg px-3 py-2 text-xs text-foreground focus:outline-none focus:border-primary cursor-pointer"
                   >
                     <option value="immediate_high_batch_rest">Immediate High Impact + Batch Medium/Low</option>
@@ -891,14 +926,15 @@ export default function SettingsPage() {
                         <button
                           key={topic}
                           type="button"
+                          aria-pressed={active}
                           onClick={() =>
-                            setNotifPrefs(p => {
+                            updateNotifPrefs(p => {
                               const exists = p.monitoredTopics.includes(topic);
                               const next = exists
                                 ? p.monitoredTopics.filter(t => t !== topic)
                                 : [...p.monitoredTopics, topic];
                               return { ...p, monitoredTopics: next.length > 0 ? next : [topic] };
-                            })
+                            }, `Topic ${topic}`)
                           }
                           className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer transition-colors ${
                             active
@@ -914,23 +950,28 @@ export default function SettingsPage() {
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-3 border-t border-card-border pt-6">
-                <button
-                  type="button"
-                  disabled={savingNotifs}
-                  onClick={() => void resetNotifPreferences()}
-                  className="px-4 py-2 text-xs font-semibold text-muted hover:text-foreground transition-colors cursor-pointer"
-                >
-                  Reset to Default
-                </button>
-                <button
-                  type="button"
-                  disabled={savingNotifs}
-                  onClick={() => void saveNotifPreferences()}
-                  className="px-5 py-2 bg-primary text-white text-sm font-medium rounded-lg hover:bg-primary-hover transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  {savingNotifs ? 'Saving...' : 'Save Preferences'}
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-card-border pt-6">
+                <p className="text-xs text-muted" data-testid="notif-save-state" aria-live="polite">
+                  {notifSaveState === "saving" ? "Saving…" : notifSaveState === "error" ? "Last change was not saved — previous value restored" : "Changes are saved automatically"}
+                </p>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    disabled={savingNotifs}
+                    onClick={() => void resetNotifPreferences()}
+                    className="px-4 py-2 text-xs font-semibold text-muted hover:text-foreground transition-colors cursor-pointer"
+                  >
+                    Reset to Default
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingNotifs}
+                    onClick={() => void saveNotifPreferences()}
+                    className="px-5 py-2 bg-primary text-white text-sm font-medium rounded-lg hover:bg-primary-hover transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    {savingNotifs ? 'Saving...' : 'Save all'}
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -1064,6 +1105,7 @@ export default function SettingsPage() {
 
           {/* Tab Content */}
           <div className="flex-1 w-full">
+            {/* eslint-disable-next-line react-hooks/refs -- notifSaveSeq is only read inside async save handlers, never during render */}
             {renderContent()}
           </div>
 

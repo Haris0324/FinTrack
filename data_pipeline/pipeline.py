@@ -515,24 +515,17 @@ def _process_and_store(collection):
                 predicted_direction = xgb_res.get("predicted_direction", "NEUTRAL")
                 impact_level = xgb_res.get("impact_level", nlp_result.get("impact", "LOW IMPACT"))
                 est_change   = xgb_res.get("estimated_price_change_pct", "0.00%")
-                pattern_sim  = xgb_res.get("historical_pattern_similarity", "82.0%")
+                pattern_sim  = xgb_res.get("historical_pattern_similarity", "")
                 dir_probs    = xgb_res.get("direction_probabilities", {})
                 prediction_engine = xgb_res.get("source", "unknown")
             else:
                 prediction_engine = "sentiment_rule_fallback"
                 predicted_direction = "BULLISH" if sentiment == "POSITIVE" else ("BEARISH" if sentiment == "NEGATIVE" else "NEUTRAL")
                 impact_level = nlp_result.get("impact", "LOW IMPACT")
-                _hash = int(round(score * 10000)) % 17
-                if sentiment == "POSITIVE":
-                    est_change = f"+{round(1.20 + score * 3.80 + (_hash % 11) * 0.08, 2):.2f}%"
-                elif sentiment == "NEGATIVE":
-                    est_change = f"-{round(1.10 + score * 3.60 + (_hash % 11) * 0.07, 2):.2f}%"
-                else:
-                    _mag = round(0.05 + score * 0.40 + (_hash % 7) * 0.04, 2)
-                    est_change = f"+{_mag:.2f}%" if _hash % 2 == 0 else f"-{_mag:.2f}%"
-                _rel_w = {"Bitcoin-Specific": 1.0, "General Cryptocurrency": 0.82, "Global Financial Markets": 0.68}.get(relevance, 0.70)
-                _sim_val = round(min(96.0, max(70.0, 70.0 + score * _rel_w * 22.0 + (_hash % 7) * 0.45 - 1.5)), 1)
-                pattern_sim = f"{_sim_val}%"
+                # No trained model available: direction follows FinBERT sentiment only. No price-move
+                # magnitude or similarity is invented; the estimate is left at 0.00 % and similarity empty.
+                est_change = "0.00%"
+                pattern_sim = ""
                 dir_probs = {}
 
             # Older engines: impact comes from the admin-configured predicted-move thresholds.
