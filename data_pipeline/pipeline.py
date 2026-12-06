@@ -19,11 +19,11 @@ load_dotenv()
 MONGO_URI = os.getenv("MONGODB_URI", "mongodb://localhost:27017/fintrack")
 DB_NAME = "fintrack"
 COLLECTION_NAME = "news"
-FINBERT_API_URL = os.getenv("FINBERT_API_URL", "http://localhost:8000/predict")
-FINBERT_BATCH_API_URL = os.getenv("FINBERT_BATCH_API_URL", "http://localhost:8000/predict/batch")
+# Optional external FinBERT service; when unset, FinBERT runs in-process (ONNX / PyTorch)
+FINBERT_API_URL = os.getenv("FINBERT_API_URL", "")
+FINBERT_BATCH_API_URL = os.getenv("FINBERT_BATCH_API_URL", "")
 EXPIRY_SECONDS = 48 * 3600  # 48-Hour (2 Days) Expiry constant
 DEFAULT_BATCH_SIZE = 32
-BINANCE_KLINES_URL = "https://api.binance.com/api/v3/klines"
 
 from scraper import run_scraper
 
@@ -34,84 +34,55 @@ device = None
 ID2LABEL = {0: "positive", 1: "negative", 2: "neutral"}
 LABEL2ID = {"positive": 0, "negative": 1, "neutral": 2}
 
-def fetch_live_btc_price() -> float:
-    """Fetches real-time BTC price across multiple public exchanges without static fallback."""
-    for url in [
-        "https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT",
-        "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd",
-        "https://api.coinbase.com/v2/prices/BTC-USD/spot"
-    ]:
-        try:
-            res = requests.get(url, timeout=3)
-            if res.status_code == 200:
-                data = res.json()
-                if "price" in data:
-                    return round(float(data["price"]), 2)
-                if "bitcoin" in data and "usd" in data["bitcoin"]:
-                    return round(float(data["bitcoin"]["usd"]), 2)
-                if "data" in data and "amount" in data["data"]:
-                    return round(float(data["data"]["amount"]), 2)
-        except Exception:
-            continue
-    return 86500.00
+import btc_prices
 
-def fetch_btc_price_at(dt: datetime) -> float:
-    """Fetches exact 1-minute historical candlestick price from Binance at article release time, with live fallback."""
+# A prediction is checked with the same neutral band its model was trained on:
+# XGBoost v3 labels moves within +-1 % in 3 h as NEUTRAL (revised_dataset/config.py); older engines used +-0.5 %.
+V3_ENGINE = "xgboost_v3_revised_dataset"
+
+
+def neutral_band_pct(engine) -> float:
+    return 1.0 if engine == V3_ENGINE else 0.5
+
+
+def fetch_live_btc_price():
+    """Real-time BTC price from the first exchange that answers; None if none do (never a made-up value)."""
+    return btc_prices.spot_price()
+
+
+def fetch_btc_price_at(dt: datetime):
+    """BTC price (1-minute open) at the article's release time; live price for brand-new articles."""
     if not dt:
         return fetch_live_btc_price()
-
     if not dt.tzinfo:
         dt = dt.replace(tzinfo=timezone.utc)
-
-    # If published within last 2 minutes, fetch current live ticker
-    age_sec = (datetime.now(timezone.utc) - dt).total_seconds()
-    if age_sec < 120:
+    if (datetime.now(timezone.utc) - dt).total_seconds() < 120:
         return fetch_live_btc_price()
+    got = btc_prices.open_at(dt)
+    return got[0] if got else fetch_live_btc_price()
 
-    ts_ms = int(dt.timestamp() * 1000)
-    try:
-        url = f"https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=1m&startTime={ts_ms}&limit=1"
-        res = requests.get(url, timeout=3)
-        if res.status_code == 200:
-            data = res.json()
-            if data and len(data) > 0:
-                return round(float(data[0][1]), 2)  # open price of that exact minute
-    except Exception:
-        pass
 
-    return fetch_live_btc_price()
+def verify_pending_predictions(collection, limit: int = 200):
+    """Attach the real 3-hour outcome to every prediction whose 3-hour window has closed.
 
-def fetch_historical_hourly_open(dt: datetime):
-    """Fetch an exact historical BTC hourly open; return None on failure."""
-    if not dt:
-        return None
-    if not dt.tzinfo:
-        dt = dt.replace(tzinfo=timezone.utc)
-    try:
-        response = requests.get(BINANCE_KLINES_URL, params={
-            "symbol": "BTCUSDT", "interval": "1h",
-            "startTime": int(dt.timestamp() * 1000), "limit": 1,
-        }, timeout=8)
-        if response.status_code == 200 and response.json():
-            return float(response.json()[0][1])
-    except Exception as exc:
-        print(f"Historical verification price unavailable: {type(exc).__name__}")
-    return None
-
-def verify_pending_predictions(collection):
-    """Attach real 3-hour outcomes to mature predictions in MongoDB."""
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=3, minutes=5)
+    Price at publication and exactly 3 h later come from 1-minute candles of the same exchange
+    (Binance, else Coinbase / Kraken), so this also works on US servers where Binance is blocked.
+    Each article keeps the prediction it was given when it was published; nothing is re-predicted.
+    """
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(hours=3, minutes=2)
     pending = collection.find({
         "published_at": {"$lte": cutoff},
         "btc_3h_labelled": {"$ne": True},
+        "predicted_direction": {"$exists": True},
     }, {
-        "published_at": 1, "predicted_direction": 1, "price_at_news": 1,
+        "published_at": 1, "predicted_direction": 1, "price_at_news": 1, "prediction_engine": 1,
         # extra fields are only copied into prediction_outcomes (track record)
         "title": 1, "source": 1, "impact": 1, "sentiment": 1, "score": 1,
         "direction_probabilities": 1, "estimated_price_change_pct": 1,
-    }).sort("published_at", ASCENDING).limit(100)
+    }).sort("published_at", ASCENDING).limit(limit)
 
-    verified = 0
+    verified = failed = 0
     for doc in pending:
         pub_dt = doc.get("published_at")
         if isinstance(pub_dt, str):
@@ -119,16 +90,28 @@ def verify_pending_predictions(collection):
                 pub_dt = datetime.fromisoformat(pub_dt.replace("Z", "+00:00"))
             except ValueError:
                 continue
-        if not pub_dt or not pub_dt.tzinfo:
-            pub_dt = pub_dt.replace(tzinfo=timezone.utc) if pub_dt else None
-        if not pub_dt:
+        if not isinstance(pub_dt, datetime):
             continue
-        p0 = fetch_historical_hourly_open(pub_dt)
-        p3 = fetch_historical_hourly_open(pub_dt + timedelta(hours=3))
-        if not p0 or not p3:
-            continue
+        if not pub_dt.tzinfo:
+            pub_dt = pub_dt.replace(tzinfo=timezone.utc)
+        start_min = int(pub_dt.timestamp() // 60)
+        bars = btc_prices.bars_from(start_min, 1000) if (now - pub_dt) < timedelta(hours=16) else []
+        source = btc_prices.last_source["name"]
+        by_min = {b[0]: b for b in bars}
+        b0 = next((by_min[m] for m in range(start_min, start_min + 5) if m in by_min), None)
+        b3 = next((by_min[m] for m in range(start_min + 180, start_min + 185) if m in by_min), None)
+        if b0 and b3:
+            p0, p3 = b0[1], b3[1]
+        else:  # old article or a gap in the page: ask for the two minutes directly
+            g0 = btc_prices.open_at(pub_dt)
+            g3 = btc_prices.open_at(pub_dt + timedelta(hours=3))
+            if not g0 or not g3 or g0[1] != g3[1]:
+                failed += 1
+                continue
+            (p0, source), (p3, _) = g0, g3
         ret = round((p3 - p0) / p0 * 100, 4)
-        actual = "BULLISH" if ret > 0.5 else ("BEARISH" if ret < -0.5 else "NEUTRAL")
+        band = neutral_band_pct(doc.get("prediction_engine"))
+        actual = "BULLISH" if ret > band else ("BEARISH" if ret < -band else "NEUTRAL")
         predicted = doc.get("predicted_direction")
         collection.update_one({"_id": doc["_id"]}, {"$set": {
             "price_at_news_verified": round(p0, 2),
@@ -138,6 +121,8 @@ def verify_pending_predictions(collection):
             "target_high_impact": int(abs(ret) >= 2.0),
             "actual_direction_3h": actual,
             "prediction_correct_3h": predicted == actual if predicted else None,
+            "verification_band_pct": band,
+            "verification_price_source": source,
             "btc_3h_labelled": True,
             "prediction_verified": True,
             "verification_status": "VERIFIED",
@@ -149,8 +134,9 @@ def verify_pending_predictions(collection):
         except Exception:
             pass
         verified += 1
-    if verified:
-        print(f"Verified {verified} mature 3-hour predictions against Binance history")
+    if verified or failed:
+        print(f"3-hour verification: {verified} verified, {failed} waiting for price data")
+    return verified
 
 def load_local_finbert():
     global tokenizer, model, device
@@ -248,6 +234,8 @@ def analyze_articles_batch(texts: list[str]) -> list[dict]:
     if not texts:
         return []
 
+    if not FINBERT_BATCH_API_URL:
+        return run_local_batch_inference(texts)
     try:
         response = requests.post(
             FINBERT_BATCH_API_URL,
@@ -479,7 +467,8 @@ def _process_and_store(collection):
     inserted_articles_for_alerts = []
     for i in range(0, len(unprocessed_articles), DEFAULT_BATCH_SIZE):
         batch_articles = unprocessed_articles[i:i + DEFAULT_BATCH_SIZE]
-        batch_texts = [a.get("content_cleaned") or a.get("title") or "" for a in batch_articles]
+        # FinBERT reads the headline: the fine-tuned model and the v3 training data both used headlines
+        batch_texts = [a.get("title") or a.get("content_cleaned") or "" for a in batch_articles]
 
         batch_results = analyze_articles_batch(batch_texts)
         v3_results = [None] * len(batch_articles)
@@ -487,7 +476,7 @@ def _process_and_store(collection):
             try:
                 v3_input = [{**a, "probabilities": r.get("probabilities", {}),
                              "sentiment_engine": r.get("sentiment_engine", "finbert"),
-                             "relevance": r.get("relevance", "")}
+                             "relevance": a.get("relevance_category") or r.get("relevance", "")}
                             for a, r in zip(batch_articles, batch_results)]
                 v3_results = predict_articles_v3(v3_input)
             except Exception as v3_err:
@@ -499,7 +488,7 @@ def _process_and_store(collection):
 
             sentiment = nlp_result.get("sentiment", "NEUTRAL")
             score = nlp_result.get("score", 0.85)
-            relevance = nlp_result.get("relevance", "Bitcoin-Specific")
+            relevance = article.get("relevance_category") or nlp_result.get("relevance", "Bitcoin-Specific")
             pub_dt = article.get("published_at") or now_utc
             article_release_price = fetch_btc_price_at(pub_dt)
 
@@ -546,8 +535,11 @@ def _process_and_store(collection):
                 pattern_sim = f"{_sim_val}%"
                 dir_probs = {}
 
-            # Apply the admin-configured predicted-move threshold to new article impact labels.
+            # Older engines: impact comes from the admin-configured predicted-move thresholds.
+            # XGBoost v3 has a trained impact classifier (impact_3h, test AUC 0.70), so its label is kept.
             try:
+                if prediction_engine == V3_ENGINE:
+                    raise ValueError("keep model impact")
                 predicted_move_pct = abs(float(str(est_change).replace("%", "").replace("+", "")))
                 if predicted_move_pct >= impact_threshold_pct:
                     impact_level = "HIGH IMPACT"
