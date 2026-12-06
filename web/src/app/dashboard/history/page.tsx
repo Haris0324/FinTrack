@@ -124,28 +124,28 @@ export default function HistoricalPatterns() {
           <div className="p-4 rounded-xl bg-card border border-card-border">
             <Clock className="w-4 h-4 text-orange-500 mb-1.5" />
             <h3 className="text-xl font-bold text-foreground">
-              {loading ? <Loader2 className="w-4 h-4 animate-spin my-1" /> : (data?.stats?.historicalEventsCount ? data.stats.historicalEventsCount.toLocaleString() : "64,835")}
+              {loading ? <Loader2 className="w-4 h-4 animate-spin my-1" /> : (data?.stats?.historicalEventsCount ? data.stats.historicalEventsCount.toLocaleString() : "—")}
             </h3>
             <p className="text-[10px] text-muted">Historical Benchmark Events</p>
           </div>
           <div className="p-4 rounded-xl bg-card border border-card-border">
             <Calendar className="w-4 h-4 text-blue-500 mb-1.5" />
             <h3 className="text-xl font-bold text-foreground">
-              {loading ? <Loader2 className="w-4 h-4 animate-spin my-1" /> : (data?.stats?.dataCoverage || "5+ Years")}
+              {loading ? <Loader2 className="w-4 h-4 animate-spin my-1" /> : (data?.stats?.dataCoverage || "—")}
             </h3>
             <p className="text-[10px] text-muted">Data Coverage</p>
           </div>
           <div className="p-4 rounded-xl bg-card border border-card-border">
             <TrendingUp className="w-4 h-4 text-success mb-1.5" />
             <h3 className="text-xl font-bold text-foreground">
-              {loading ? <Loader2 className="w-4 h-4 animate-spin my-1" /> : (data?.stats?.patternMatchRate || "86.2%")}
+              {loading ? <Loader2 className="w-4 h-4 animate-spin my-1" /> : (data?.stats?.patternMatchRate || "—")}
             </h3>
             <p className="text-[10px] text-muted">Average Pattern Match Rate</p>
           </div>
           <div className="p-4 rounded-xl bg-card border border-card-border">
             <Search className="w-4 h-4 text-purple-500 mb-1.5" />
             <h3 className="text-xl font-bold text-foreground">
-              {loading ? <Loader2 className="w-4 h-4 animate-spin my-1" /> : (data?.stats?.similarEventsToday || 55)}
+              {loading ? <Loader2 className="w-4 h-4 animate-spin my-1" /> : (data?.stats?.similarEventsToday ?? "—")}
             </h3>
             <p className="text-[10px] text-muted">Similar Events Today</p>
           </div>

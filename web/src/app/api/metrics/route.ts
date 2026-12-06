@@ -109,10 +109,13 @@ export async function GET() {
 
     const directionAcc = typeof modelMetadata?.direction_accuracy === "number"
       ? Number((modelMetadata.direction_accuracy * 100).toFixed(1))
-      : 59.3;
+      : null;
     const impactAcc = typeof modelMetadata?.impact_accuracy === "number"
       ? Number((modelMetadata.impact_accuracy * 100).toFixed(1))
-      : 71.7;
+      : null;
+    const directionBaseline = typeof modelMetadata?.direction_majority_baseline === "number"
+      ? Number((modelMetadata.direction_majority_baseline * 100).toFixed(1))
+      : null;
 
     // 2. Aggregate overall sentiment distribution (case-insensitive)
     const sentimentDist = await collection.aggregate([
@@ -183,9 +186,9 @@ export async function GET() {
       const sentiment = String(article.sentiment || 'NEUTRAL').toUpperCase();
       let numericScore = 50;
       if (sentiment === 'POSITIVE') {
-        numericScore = Math.round(50 + (article.score || 0.8) * 50);
+        numericScore = Math.round(50 + (typeof article.score === 'number' ? article.score : 0) * 50);
       } else if (sentiment === 'NEGATIVE') {
-        numericScore = Math.round(50 - (article.score || 0.8) * 50);
+        numericScore = Math.round(50 - (typeof article.score === 'number' ? article.score : 0) * 50);
       } else {
         numericScore = 50 + (article.score ? Math.round((article.score - 0.5) * 20) : 0);
       }
@@ -308,6 +311,7 @@ export async function GET() {
       modelAccuracy: directionAcc,
       directionAccuracy: directionAcc,
       impactAccuracy: impactAcc,
+      directionBaseline,
       modelMetadata,
       overallSentiment: { positive: pos, negative: neg, neutral: neu, total: activeTotal },
       sources,
@@ -318,11 +322,12 @@ export async function GET() {
         title: latestPredictionDoc.title,
         sentiment: latestPredictionDoc.sentiment,
         score: latestPredictionDoc.score,
-        predicted_direction: latestPredictionDoc.predicted_direction || "BULLISH",
-        estimated_price_change_pct: latestPredictionDoc.estimated_price_change_pct || "+0.00%",
-        impact: latestPredictionDoc.impact || "LOW IMPACT",
-        historical_pattern_similarity: latestPredictionDoc.historical_pattern_similarity || "82.0%",
-        direction_probabilities: latestPredictionDoc.direction_probabilities || { Bullish: 45.0, Bearish: 25.0, Neutral: 30.0 },
+        predicted_direction: latestPredictionDoc.predicted_direction || null,
+        estimated_price_change_pct: latestPredictionDoc.estimated_price_change_pct || null,
+        impact: latestPredictionDoc.impact || null,
+        historical_pattern_similarity: latestPredictionDoc.historical_pattern_similarity || null,
+        prediction_engine: latestPredictionDoc.prediction_engine || null,
+        direction_probabilities: latestPredictionDoc.direction_probabilities || null,
         analyzed_at: latestPredictionDoc.published_at || latestPredictionDoc.scraped_at || latestPredictionDoc.createdAt
       } : null,
       entitiesDist

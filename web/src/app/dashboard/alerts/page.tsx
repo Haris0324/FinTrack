@@ -44,8 +44,23 @@ import {
 } from "@/lib/notifications";
 import {
   requestAndSyncWebPushPermission,
+  disableWebPushOnThisDevice,
   showBrowserAlertNotification,
 } from "@/lib/web-push-client";
+
+function browserTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
+}
+
+function quietHourZones(current?: string): string[] {
+  const common = ["UTC", "Asia/Karachi", "Asia/Dubai", "Asia/Kolkata", "Europe/London", "Europe/Berlin", "America/New_York", "America/Chicago", "America/Los_Angeles", "Asia/Singapore", "Asia/Tokyo", "Australia/Sydney"];
+  const list = [browserTimeZone(), current || "UTC", ...common];
+  return Array.from(new Set(list.filter(Boolean)));
+}
 
 interface AlertItem {
   _id: string;
@@ -88,18 +103,20 @@ export default function PredictionsAlerts() {
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
   const [selectedAlert, setSelectedAlert] = useState<AlertItem | null>(null);
   const [stats, setStats] = useState<any>({
-    liveBtcPrice: 84500,
-    prediction24hPct: "+1.45%",
-    targetPrice24h: 85725,
-    targetPrice48h: 86200,
-    targetPrice7d: 87100,
-    avgConfidence: 84,
+    liveBtcPrice: null,
+    prediction24hPct: null,
+    prediction48hPct: null,
+    prediction7dPct: null,
+    targetPrice24h: null,
+    targetPrice48h: null,
+    targetPrice7d: null,
+    avgConfidence: null,
     activeAlertsCount: 0,
     highImpactActiveCount: 0,
     unreadCount: 0,
     batchedQueueCount: 0,
-    avgResponseSec: "2.1s",
-    overallSentiment: "Bullish",
+    avgResponseSec: null,
+    overallSentiment: null,
   });
   const [categoryImpacts, setCategoryImpacts] = useState<any[]>([]);
   const [predictionSeries, setPredictionSeries] = useState<any>({
@@ -116,7 +133,7 @@ export default function PredictionsAlerts() {
     whatsappOptIn: false,
     channelEnabled: true,
     channelName: "FinTrack Official BTC Signals",
-    channelUrl: "https://whatsapp.com/channel/0029VbFinTrackSignals",
+    channelUrl: "",
   });
 
   const loadAlertsData = useCallback(async () => {
@@ -263,11 +280,8 @@ export default function PredictionsAlerts() {
       }
     } else {
       setPrefs((p) => ({ ...p, channels: { ...p.channels, webPush: false } }));
-      await fetch("/api/notifications/push/subscribe", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ permission: "denied" }),
-      });
+      await disableWebPushOnThisDevice();
+      toast.success("Web Push turned off for this browser");
     }
   };
 
@@ -279,16 +293,27 @@ export default function PredictionsAlerts() {
         toast.error("Please allow notifications in your browser address bar");
         return;
       }
+      // Real end-to-end test: the server signs and sends a Web Push through the
+      // browser vendor's push service to every device you enabled.
+      const res = await fetch("/api/alerts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "send_test", channel: "web_push" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.delivered > 0) {
+        toast.success(data.message || "Server push sent — check your notifications");
+        return;
+      }
       const shown = await showBrowserAlertNotification({
-        title: "FinTrack High-Impact BTC Alert",
-        body: `Bitcoin Institutional Signal detected (${stats.prediction24hPct} projected move, ${stats.avgConfidence}% confidence).`,
+        title: "FinTrack High-Impact BTC Alert (local test)",
+        body: "Notifications are allowed in this browser. Server push is not available yet.",
         url: "/dashboard/alerts",
       });
-      if (shown) {
-        toast.success("Native browser push notification triggered!");
-      } else {
-        toast.error("Browser notification API unavailable in this environment");
-      }
+      toast.error(
+        (data.error || data.message || "Server push failed") +
+          (shown ? " — showed a local test notification instead." : "")
+      );
     } finally {
       setTestingPush(false);
     }
@@ -370,6 +395,9 @@ export default function PredictionsAlerts() {
       : timeframe === "48h"
       ? stats.targetPrice48h
       : stats.targetPrice7d;
+  const selectedPredPct =
+    timeframe === "24h" ? stats.prediction24hPct : timeframe === "48h" ? stats.prediction48hPct : stats.prediction7dPct;
+  const usdOrDash = (v: unknown) => (typeof v === "number" && v > 0 ? `$${v.toLocaleString()}` : "—");
 
   const formatTimeAgo = (iso?: string) => {
     if (!iso) return "Just now";
@@ -381,7 +409,7 @@ export default function PredictionsAlerts() {
     return `${Math.floor(hours / 24)}d ago`;
   };
 
-  const isNegativePred = String(stats.prediction24hPct || "").startsWith("-");
+  const isNegativePred = String((timeframe === "24h" ? stats.prediction24hPct : timeframe === "48h" ? stats.prediction48hPct : stats.prediction7dPct) || "").startsWith("-");
 
   return (
     <DashboardLayout>
@@ -437,16 +465,16 @@ export default function PredictionsAlerts() {
                 )}
               </div>
               <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-background border border-card-border text-muted">
-                Live BTC: ${Number(stats.liveBtcPrice || 0).toLocaleString()}
+                Live BTC: {usdOrDash(stats.liveBtcPrice)}
               </span>
             </div>
             <div>
               <p className="text-[10px] font-medium text-muted mb-1">24h Prediction</p>
               <h3 className={`text-xl font-bold ${isNegativePred ? "text-danger" : "text-success"}`}>
-                {stats.prediction24hPct}
+                {stats.prediction24hPct ?? "—"}
               </h3>
               <p className="text-[9px] text-muted mt-1">
-                Target: ${Number(stats.targetPrice24h || 0).toLocaleString()}
+                Target: {usdOrDash(stats.targetPrice24h)} · avg of {stats.outlookSignals ?? 0} model signals
               </p>
             </div>
           </div>
@@ -462,7 +490,7 @@ export default function PredictionsAlerts() {
             </div>
             <div>
               <p className="text-[10px] font-medium text-muted mb-1">Avg FinBERT Confidence</p>
-              <h3 className="text-xl font-bold text-foreground">{stats.avgConfidence}%</h3>
+              <h3 className="text-xl font-bold text-foreground">{stats.avgConfidence ? `${stats.avgConfidence}%` : "—"}</h3>
               <p className="text-[9px] text-muted mt-1">Real-time NLP score calibration</p>
             </div>
           </div>
@@ -502,7 +530,7 @@ export default function PredictionsAlerts() {
             </div>
             <div>
               <p className="text-[10px] font-medium text-muted mb-1">Avg Pipeline Response</p>
-              <h3 className="text-xl font-bold text-foreground">{stats.avgResponseSec}</h3>
+              <h3 className="text-xl font-bold text-foreground">{stats.avgResponseSec ?? "—"}</h3>
               <p className="text-[9px] text-muted mt-1">Scraping to alert dispatch</p>
             </div>
           </div>
@@ -875,6 +903,10 @@ export default function PredictionsAlerts() {
                             quietHours: {
                               ...p.quietHours,
                               enabled: !p.quietHours.enabled,
+                              timezone:
+                                !p.quietHours.enabled && (!p.quietHours.timezone || p.quietHours.timezone === "UTC")
+                                  ? browserTimeZone()
+                                  : p.quietHours.timezone,
                             },
                           }))
                         }
@@ -921,6 +953,25 @@ export default function PredictionsAlerts() {
                               className="w-full bg-card border border-card-border rounded-lg px-2.5 py-1.5 text-xs text-foreground"
                             />
                           </div>
+                        </div>
+                        <div>
+                          <label className="block text-[10px] text-muted mb-1">Time zone</label>
+                          <select
+                            value={prefs.quietHours.timezone || "UTC"}
+                            onChange={(e) =>
+                              setPrefs((p) => ({
+                                ...p,
+                                quietHours: { ...p.quietHours, timezone: e.target.value },
+                              }))
+                            }
+                            className="w-full bg-card border border-card-border rounded-lg px-2.5 py-1.5 text-xs text-foreground cursor-pointer"
+                          >
+                            {quietHourZones(prefs.quietHours.timezone).map((tz) => (
+                              <option key={tz} value={tz}>
+                                {tz}
+                              </option>
+                            ))}
+                          </select>
                         </div>
                         <label className="flex items-center gap-2 text-[11px] text-muted cursor-pointer">
                           <input
@@ -977,7 +1028,7 @@ export default function PredictionsAlerts() {
               <div>
                 <h3 className="text-sm font-bold text-foreground">Price Movement Prediction</h3>
                 <p className="text-[10px] text-muted">
-                  Projected BTC/USDT trajectory derived from live spot price & XGBoost signal
+                  Live BTC price projected by the confidence-weighted average of the XGBoost 3h estimates published in the selected window (not a guaranteed forecast)
                 </p>
               </div>
               <div className="flex p-1 bg-background rounded-lg border border-card-border">
@@ -999,6 +1050,11 @@ export default function PredictionsAlerts() {
             </div>
 
             <div className="h-[250px] w-full relative">
+              {chartData.length === 0 && (
+                <div className="absolute inset-0 z-10 flex items-center justify-center text-xs text-muted">
+                  No model predictions in this window yet.
+                </div>
+              )}
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart
                   data={chartData}
@@ -1103,7 +1159,7 @@ export default function PredictionsAlerts() {
                 <div>
                   <p className="text-[10px] text-muted mb-0.5">Live Price:</p>
                   <p className="text-xs font-bold text-foreground">
-                    ${Number(stats.liveBtcPrice || 0).toLocaleString()}
+                    {usdOrDash(stats.liveBtcPrice)}
                   </p>
                 </div>
                 <div>
@@ -1115,8 +1171,7 @@ export default function PredictionsAlerts() {
                       isNegativePred ? "text-danger" : "text-success"
                     }`}
                   >
-                    ${Number(selectedTargetPrice || 0).toLocaleString()} (
-                    {stats.prediction24hPct})
+                    {usdOrDash(selectedTargetPrice)} ({selectedPredPct ?? "no signals"})
                   </p>
                 </div>
               </div>
@@ -1124,13 +1179,13 @@ export default function PredictionsAlerts() {
                 <div className="flex justify-between text-[10px] mb-1.5">
                   <span className="text-muted">Confidence:</span>
                   <span className="text-success font-bold">
-                    {stats.avgConfidence}%
+                    {stats.avgConfidence ? `${stats.avgConfidence}%` : "—"}
                   </span>
                 </div>
                 <div className="w-full h-1.5 bg-card-border rounded-full overflow-hidden">
                   <div
                     className="h-full bg-success"
-                    style={{ width: `${stats.avgConfidence}%` }}
+                    style={{ width: `${stats.avgConfidence || 0}%` }}
                   />
                 </div>
               </div>
@@ -1186,7 +1241,7 @@ export default function PredictionsAlerts() {
                     : "text-foreground"
                 }`}
               >
-                {stats.overallSentiment}
+                {stats.overallSentiment ?? "—"}
               </p>
               <p className="text-[10px] text-muted leading-relaxed">
                 Computed live across active financial news categories in MongoDB.
@@ -1451,7 +1506,7 @@ export default function PredictionsAlerts() {
                   <span className="font-bold text-foreground">
                     {selectedAlert.priceAtAlert
                       ? `$${Number(selectedAlert.priceAtAlert).toLocaleString()}`
-                      : `$${Number(stats.liveBtcPrice).toLocaleString()}`}
+                      : "Not recorded"}
                   </span>
                 </div>
               </div>

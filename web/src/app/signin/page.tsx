@@ -132,13 +132,13 @@ function SignInContent() {
   const features = [
     {
       icon: <TrendingUp className="w-5 h-5 text-success" />,
-      title: "80% Prediction Accuracy",
-      description: "AI-powered market analysis",
+      title: "Verified Predictions",
+      description: "Every call is checked against the real BTC price 3 hours later",
     },
     {
       icon: <Globe className="w-5 h-5 text-primary" />,
-      title: "10+ News Sources",
-      description: "Real-time monitoring",
+      title: "Curated News Sources",
+      description: "Crypto and financial feeds analysed every 5 minutes",
     },
   ];
 
