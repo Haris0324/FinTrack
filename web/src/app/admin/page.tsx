@@ -20,6 +20,7 @@ import AdminPerformancePanel from "./performance-panel";
 import AdminEngagementPanel from "./engagement-panel";
 import TradingViewChart from "@/components/admin/TradingViewChart";
 import TradingViewGauge from "@/components/admin/TradingViewGauge";
+import { setGuideContext } from "@/components/guide/FeatureGuide";
 
 type Source = { name: string; url: string; enabled: boolean; articles24h: number };
 type HourlyPoint = { time: string; articles: number; highImpact: number };
@@ -130,6 +131,8 @@ export default function AdminPanel() {
   const [btcHigh, setBtcHigh] = useState<number | null>(null);
   const [btcLow, setBtcLow] = useState<number | null>(null);
   const [btcVolume, setBtcVolume] = useState<string>("0 BTC");
+
+  useEffect(() => { setGuideContext(activeTab); }, [activeTab]);
 
   useEffect(() => {
     let ws: WebSocket | null = null;
@@ -361,13 +364,16 @@ export default function AdminPanel() {
       )}
 
       {/* Top Section Navigation Tabs (Organized so the page is clean, not crowded) */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 border-b border-card-border">
+      <div role="tablist" aria-label="Admin sections" className="flex items-center gap-2 overflow-x-auto pb-1 border-b border-card-border md:flex-wrap md:overflow-visible md:pb-3">
         {navTabs.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
           return (
             <button
               key={tab.id}
+              role="tab"
+              aria-selected={isActive}
+              data-admin-tab={tab.id}
               onClick={() => setActiveTab(tab.id as any)}
               className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
                 isActive
@@ -741,7 +747,7 @@ export default function AdminPanel() {
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
             <div className={`${card} p-4`}>
               <span className="text-xs text-muted block mb-1">Model Version</span>
-              <span className="text-xl font-bold text-foreground">{data?.model?.version || "Unavailable"}</span>
+              <span className="block break-all text-lg font-bold leading-tight text-foreground" title={data?.model?.version || undefined}>{data?.model?.version || "Unavailable"}</span>
               <span className="text-[10px] text-muted block mt-1">{data?.model?.trainingSamples ? `Trained on ${data.model.trainingSamples.toLocaleString()} news events` : "Trained on news features"}</span>
             </div>
             <div className={`${card} p-4`}>

@@ -349,7 +349,7 @@ export default function Dashboard() {
               <p className="text-xs font-medium text-muted">Bitcoin Price</p>
               <TrendingUp className={`w-4 h-4 ${btcChange.startsWith('+') ? 'text-success' : 'text-danger'}`} />
             </div>
-            <h3 className="text-3xl font-bold text-foreground mb-1">
+            <h3 className="text-2xl 2xl:text-3xl font-bold text-foreground mb-1 tabular-nums truncate" title={btcPrice ? `$${btcPrice}` : undefined}>
               {btcPrice ? `$${btcPrice.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}` : 'Loading...'}
             </h3>
             <p className={`text-xs flex items-center gap-1 ${btcChange.startsWith('+') ? 'text-success' : 'text-danger'}`}>
@@ -689,10 +689,10 @@ export default function Dashboard() {
           
           {/* Bitcoin Price 24h Card with Line vs Candlestick Toggle */}
           <div className="p-6 rounded-xl bg-card border border-card-border flex flex-col h-[380px] min-h-[380px] shadow-sm">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
-              <div className="flex items-center gap-2">
-                <TrendingUp className="w-4 h-4 text-orange-500" />
-                <h3 className="text-sm font-bold text-foreground">Bitcoin Price (24h)</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                <TrendingUp className="w-4 h-4 shrink-0 text-orange-500" />
+                <h3 className="whitespace-nowrap text-sm font-bold text-foreground">Bitcoin Price (24h)</h3>
                 {btcPrice && (
                   <span className="text-xs font-bold text-foreground ml-1">
                     ${btcPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -701,7 +701,7 @@ export default function Dashboard() {
               </div>
 
               {/* Mode Toggle: Line Area vs Candlestick */}
-              <div className="flex items-center gap-1 bg-background p-1 rounded-lg border border-card-border shrink-0 self-start sm:self-auto">
+              <div className="flex items-center gap-1 bg-background p-1 rounded-lg border border-card-border shrink-0">
                 <button
                   type="button"
                   onClick={() => setBtcChartMode("line")}
@@ -757,15 +757,15 @@ export default function Dashboard() {
 
           {/* Upgraded Advanced Sentiment Distribution (7 Days) */}
           <div className="p-6 rounded-xl bg-card border border-card-border flex flex-col h-[380px] min-h-[380px] shadow-sm">
-            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-4">
-              <div className="flex items-start gap-2.5">
+            <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+              <div className="flex min-w-0 flex-1 basis-56 items-start gap-2.5">
                 <BarChart3 className="w-4 h-4 text-primary shrink-0 mt-0.5" />
                 <div className="flex flex-col gap-1">
                   <h3 className="text-sm font-bold text-foreground">Sentiment Distribution (7 Days)</h3>
                   <p className="text-[11px] text-muted">Daily breakdown of positive, negative, and neutral headlines</p>
                   <div className="mt-0.5">
                     {sentimentBias !== null && (
-                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border whitespace-nowrap inline-flex items-center ${sentimentBias >= 0 ? 'bg-emerald-500/10 text-emerald-500 border-emerald-500/20' : 'bg-rose-500/10 text-rose-500 border-rose-500/20'}`}>
+                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border inline-flex items-center ${sentimentBias >= 0 ? 'bg-emerald-500/10 text-emerald-500 border-emerald-500/20' : 'bg-rose-500/10 text-rose-500 border-rose-500/20'}`}>
                         {sentimentBias >= 0 ? '+' : ''}{sentimentBias}% {sentimentBias >= 0 ? 'Bullish' : 'Bearish'} bias (positive − negative share, 7 days)
                       </span>
                     )}
@@ -773,7 +773,7 @@ export default function Dashboard() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-1 bg-background p-1 rounded-lg border border-card-border shrink-0 self-start sm:self-auto">
+              <div className="flex items-center gap-1 bg-background p-1 rounded-lg border border-card-border shrink-0">
                 <button
                   type="button"
                   onClick={() => setSentimentChartMode("trend")}

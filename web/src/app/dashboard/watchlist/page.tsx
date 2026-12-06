@@ -127,8 +127,8 @@ export default function WatchlistPage() {
             <span className="text-xs text-muted">Now <strong className="text-foreground">{usd(price)}</strong></span>
           </div>
           <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
-            <input value={targetInput} onChange={(e) => setTargetInput(e.target.value)} inputMode="decimal" placeholder="Target price, e.g. 100000" className="rounded-lg border border-card-border bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none" />
-            <input value={noteInput} onChange={(e) => setNoteInput(e.target.value)} maxLength={120} placeholder="Note (optional)" className="rounded-lg border border-card-border bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none" />
+            <input value={targetInput} onChange={(e) => setTargetInput(e.target.value)} inputMode="decimal" placeholder="Target price, e.g. 100000" className="min-w-0 rounded-lg border border-card-border bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none" />
+            <input value={noteInput} onChange={(e) => setNoteInput(e.target.value)} maxLength={120} placeholder="Note (optional)" className="min-w-0 rounded-lg border border-card-border bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none" />
             <button type="button" disabled={savingTarget || !targetInput} onClick={() => void addTarget()} className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-bold text-white hover:bg-primary-hover disabled:opacity-50">
               {savingTarget ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />} Add
             </button>
