@@ -1,0 +1,18 @@
+{
+  "source": "nlp_engine/finbert_finetuned/best_model (fine-tuned FinBERT), exported to ONNX opset 17, dynamic int8 quantization",
+  "parts": [
+    "finbert_int8.onnx.part0",
+    "finbert_int8.onnx.part1"
+  ],
+  "size": 110515237,
+  "sha256": "7e13c8c35e9c56f4f7a7e7e9ea209c533bee438cc691964714073c6c384b00df",
+  "id2label": {
+    "0": "positive",
+    "1": "negative",
+    "2": "neutral"
+  },
+  "max_length": 128,
+  "pad_token": "[PAD]",
+  "pad_id": 0,
+  "validation": "1,000 random test-set headlines: same label as the original model 98.4 %, mean |prob diff| 0.011"
+}

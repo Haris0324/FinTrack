@@ -172,12 +172,28 @@ def load_local_finbert():
             print(f"Failed to load local FinBERT model: {e}")
 
 def run_local_batch_inference(texts: list[str]) -> list[dict]:
-    load_local_finbert()
     import sys
     sys.path.append(os.path.abspath(os.path.join(BASE_DIR, "..", "nlp_engine")))
     from nlp_processor import build_structured_analysis, clean_text
 
     cleaned_texts = [clean_text(t) for t in texts]
+
+    # 1) fine-tuned FinBERT as int8 ONNX (works on Render / GitHub Actions without PyTorch)
+    try:
+        import finbert_onnx
+        onnx_probs = finbert_onnx.predict_probabilities(cleaned_texts)
+    except Exception as onnx_err:
+        print(f"FinBERT ONNX failed: {onnx_err}")
+        onnx_probs = None
+    if onnx_probs:
+        results = []
+        for original_text, probs_dict in zip(texts, onnx_probs):
+            label = max(probs_dict, key=probs_dict.get)
+            results.append(build_structured_analysis(original_text, label, probs_dict[label], probs_dict))
+        return results
+
+    # 2) full PyTorch FinBERT (local PC)
+    load_local_finbert()
 
     if model is not None and tokenizer is not None:
         import torch
@@ -238,7 +254,7 @@ def analyze_articles_batch(texts: list[str]) -> list[dict]:
             json={"texts": texts},
             headers={"Content-Type": "application/json",
                      **({"X-API-Key": os.getenv("FINBERT_API_KEY")} if os.getenv("FINBERT_API_KEY") else {})},
-            timeout=int(os.getenv("FINBERT_API_TIMEOUT", "30"))  # a sleeping Hugging Face Space needs time to wake
+            timeout=int(os.getenv("FINBERT_API_TIMEOUT", "10"))
         )
         if response.status_code == 200:
             return response.json()
