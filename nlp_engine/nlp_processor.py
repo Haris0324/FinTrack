@@ -89,23 +89,21 @@ def analyze_finbert_sentiment(text: str) -> tuple[str, float, dict]:
     pos_score = sum(1 for p in BULLISH_TERMS if re.search(p, text_lower))
     neg_score = sum(1 for p in BEARISH_TERMS if re.search(p, text_lower))
     
-    # Hash deterministic offset based on string so confidence score varies realistically for every unique headline
-    hash_val = sum(ord(c) for c in text) % 25
-    base_conf = 0.74 + (hash_val / 100.0)  # Range 0.74 to 0.99
-    
+    # Keyword fallback used only when no FinBERT model/API is reachable. Confidence grows with the
+    # number of matched terms (no randomness); results are tagged "lexicon_fallback" downstream.
+    margin = abs(pos_score - neg_score)
     if pos_score > neg_score:
         sentiment = "POSITIVE"
-        score = round(min(0.998, base_conf + 0.05), 4)
+        score = round(min(0.9, 0.55 + 0.1 * margin), 4)
         probs = {"positive": score, "negative": round((1.0 - score) * 0.3, 4), "neutral": round((1.0 - score) * 0.7, 4)}
     elif neg_score > pos_score:
         sentiment = "NEGATIVE"
-        score = round(min(0.998, base_conf + 0.04), 4)
+        score = round(min(0.9, 0.55 + 0.1 * margin), 4)
         probs = {"positive": round((1.0 - score) * 0.3, 4), "negative": score, "neutral": round((1.0 - score) * 0.7, 4)}
     else:
-        # Neutral with varying realistic score between 0.72 and 0.96
         sentiment = "NEUTRAL"
-        score = round(0.72 + (hash_val / 100.0), 4)
-        probs = {"positive": 0.15, "negative": 0.15, "neutral": score}
+        score = 0.6
+        probs = {"positive": 0.2, "negative": 0.2, "neutral": 0.6}
 
     return sentiment, score, probs
 
@@ -141,8 +139,10 @@ def extract_key_entities(text: str) -> list[str]:
     return found_entities
 
 def build_structured_analysis(text: str, sentiment_label: str = None, sentiment_score: float = None, probabilities: dict = None) -> dict:
-    if sentiment_label is None or sentiment_score is None or sentiment_score == 0.85:
+    engine = "finbert"
+    if sentiment_label is None or sentiment_score is None or not probabilities:
         sentiment_label, sentiment_score, probabilities = analyze_finbert_sentiment(text)
+        engine = "lexicon_fallback"
     
     relevance = classify_relevance(text)
     urgency, impact = detect_urgency_and_impact(text, sentiment_score, sentiment_label)
@@ -158,7 +158,8 @@ def build_structured_analysis(text: str, sentiment_label: str = None, sentiment_
         "urgency": urgency,
         "impact": impact,
         "entities": entities,
-        "analyzed_at": timestamp
+        "analyzed_at": timestamp,
+        "sentiment_engine": engine,
     }
 
     logging.info(f"Analyzed: Sentiment={output['sentiment']} | Score={output['score']} | Relevance={output['relevance']} | Impact={output['impact']}")
