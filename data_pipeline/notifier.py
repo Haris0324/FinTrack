@@ -192,7 +192,7 @@ def impact_tier(article: dict, admin: dict) -> str:
         move = 0.0
     if article.get("impact") == "HIGH IMPACT" or move >= high:
         return "HIGH IMPACT"
-    if move >= med:
+    if article.get("impact") == "MEDIUM IMPACT" or move >= med:
         return "MEDIUM IMPACT"
     return "LOW IMPACT"
 
@@ -214,7 +214,7 @@ def format_whatsapp_signal(article: dict, confidence: int, tier: str) -> str:
     direction = str(article.get("predicted_direction", "NEUTRAL")).upper()
     arrow = "📈" if direction == "BULLISH" else ("📉" if direction == "BEARISH" else "⚖️")
     lines = [
-        f"*FinTrack BTC Intelligence* | 🚨 {tier} SIGNAL",
+        f"*FinTrack BTC Intelligence* | {({'HIGH IMPACT': '🚨', 'MEDIUM IMPACT': '⚠️'}).get(tier, 'ℹ️')} {tier} SIGNAL",
         "",
         f"*News:* {article.get('title', 'Untitled')}",
         f"*Source:* {article.get('source', 'FinTrack Wire')}",
@@ -351,14 +351,17 @@ def broadcast_to_whatsapp_channel(db, articles: list[dict], admin: dict) -> int:
         return 0
     posted = 0
     log = db["whatsapp_broadcasts"]
+    level = str(admin.get("whatsappBroadcastLevel") or "high")
+    allowed = {"high": {"HIGH IMPACT"}, "medium": {"HIGH IMPACT", "MEDIUM IMPACT"}}.get(level)  # None = every prediction
     for art in articles:
-        if impact_tier(art, admin) != "HIGH IMPACT":
+        tier = impact_tier(art, admin)
+        if allowed is not None and tier not in allowed:
             continue
         art_id = str(art.get("_id", ""))
         if art_id and log.find_one({"articleId": art_id}):
             continue  # never post the same article twice
         conf = prediction_confidence(art)
-        text = format_whatsapp_signal(art, conf, "HIGH IMPACT")
+        text = format_whatsapp_signal(art, conf, tier)
         delivered, via = post_to_whatsapp_channel(text, str(admin.get("whatsappWebhookUrl", "") or "").strip())
         log.insert_one({
             "articleId": art_id,
@@ -664,6 +667,7 @@ def record_prediction_outcome(db, doc: dict, actual: str, ret: float):
                 "predicted": doc.get("predicted_direction"),
                 "actual": actual,
                 "return3hPct": ret,
+                "engine": doc.get("prediction_engine") or "not recorded",
                 "correct": (doc.get("predicted_direction") == actual) if doc.get("predicted_direction") else None,
                 "publishedAt": _aware(doc.get("published_at")),
                 "verifiedAt": now_utc(),

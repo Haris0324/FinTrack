@@ -3,11 +3,11 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth-options";
 import connectToDatabase from "@/lib/mongoose";
 import TradeQuoteRateLimit from "@/models/TradeQuoteRateLimit";
+import { thornodeFetch } from "@/lib/thornode";
 import { readBoundedTradingJson, readBoundedTradingResponse } from "@/lib/trading-http";
 
 export const dynamic = "force-dynamic";
 
-const THORNODE = "https://thornode.ninerealms.com/thorchain/tx/status/";
 const MEMPOOL = "https://mempool.space/api/tx/";
 const MEMPOOL_TIP = "https://mempool.space/api/blocks/tip/height";
 const ETHEREUM_RPC = "https://ethereum-rpc.publicnode.com";
@@ -82,6 +82,13 @@ async function readJsonBody(request: Request): Promise<unknown> {
 
 async function fetchJson(url: string, init?: RequestInit): Promise<{ status: number; body: unknown }> {
   const response = await fetch(url, { ...init, cache: "no-store", signal: AbortSignal.timeout(6_000) });
+  if (response.status === 404) return { status: 404, body: null };
+  if (!response.ok) throw new Error("STATUS_PROVIDER_UNAVAILABLE");
+  return { status: response.status, body: await readBoundedTradingJson(response) };
+}
+
+async function fetchThorStatus(hash: string): Promise<{ status: number; body: unknown }> {
+  const response = await thornodeFetch(`/thorchain/tx/status/${hash}`, 6_000);
   if (response.status === 404) return { status: 404, body: null };
   if (!response.ok) throw new Error("STATUS_PROVIDER_UNAVAILABLE");
   return { status: response.status, body: await readBoundedTradingJson(response) };
@@ -181,7 +188,7 @@ export async function POST(request: Request) {
 
     const [sourceStatus, thorResult] = await Promise.all([
       readChainConfirmation(chain, txHash),
-      fetchJson(`${THORNODE}${txHash.toUpperCase()}`),
+      fetchThorStatus(txHash.toUpperCase()),
     ]);
     if (sourceStatus === "failed") {
       return NextResponse.json({ status: { stage: "source_failed", sourceStatus, observed: false, outboundTransactions: [] } }, { headers: { "Cache-Control": "private, no-store, max-age=0" } });

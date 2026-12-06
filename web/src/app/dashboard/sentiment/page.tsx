@@ -46,15 +46,9 @@ export default function SentimentAnalysis() {
   ];
 
   // 2. Real Topic Sentiment Scores
-  const topicSentimentData = (metrics?.topicSentimentData && metrics.topicSentimentData.length > 0)
+  const topicSentimentData: any[] = (metrics?.topicSentimentData && metrics.topicSentimentData.length > 0)
     ? metrics.topicSentimentData
-    : [
-        { subject: 'Regulation', A: 50, fullMark: 100, count: 0 },
-        { subject: 'Adoption', A: 50, fullMark: 100, count: 0 },
-        { subject: 'Technology', A: 50, fullMark: 100, count: 0 },
-        { subject: 'Market', A: 50, fullMark: 100, count: 0 },
-        { subject: 'Security', A: 50, fullMark: 100, count: 0 },
-      ];
+    : [];   // no placeholder scores: the chart shows an empty state instead
 
   // 3. Real News Sources Sentiment Breakdown
   const sourceSentimentData = (metrics?.sources && metrics.sources.length > 0)
@@ -214,10 +208,12 @@ export default function SentimentAnalysis() {
                         cy="50%"
                         innerRadius={72}
                         outerRadius={95}
-                        paddingAngle={5}
+                        paddingAngle={4}
+                        cornerRadius={6}
                         dataKey="value"
                         stroke="none"
                         isAnimationActive={true}
+                        animationDuration={900}
                       >
                         {overallSentimentData.map((entry, index) => (
                           <Cell key={`cell-${index}`} fill={entry.color} />
@@ -369,6 +365,8 @@ export default function SentimentAnalysis() {
                 <div className="h-full flex items-center justify-center">
                   <Loader2 className="w-8 h-8 text-primary animate-spin" />
                 </div>
+              ) : topicSentimentData.length === 0 ? (
+                <div className="h-full flex items-center justify-center text-xs text-muted">No categorised articles yet. Topic scores appear after the pipeline analyses news.</div>
               ) : topicViewMode === 'radar' ? (
                 <ResponsiveContainer width="100%" height="100%">
                   <RadarChart cx="50%" cy="50%" outerRadius="70%" data={topicSentimentData}>

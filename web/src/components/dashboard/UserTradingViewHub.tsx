@@ -81,7 +81,7 @@ function UserTradingViewHubComponent({
     <div className="rounded-xl bg-card border border-card-border overflow-hidden shadow-lg flex flex-col">
       
       {/* Top Header Bar */}
-      <div className="p-4 sm:p-5 border-b border-card-border flex flex-col md:flex-row md:items-center justify-between gap-4 bg-background/40">
+      <div className="p-4 sm:p-5 border-b border-card-border flex flex-col xl:flex-row xl:items-center justify-between gap-4 bg-background/40">
         
         {/* Left: Title & Symbol details */}
         <div className="flex items-center gap-3">
@@ -109,7 +109,7 @@ function UserTradingViewHubComponent({
             </div>
           )}
 
-          <div className="flex items-center gap-1 bg-background p-1 rounded-lg border border-card-border">
+          <div className="flex flex-wrap items-center gap-1 bg-background p-1 rounded-lg border border-card-border">
             {intervals.map((int) => (
               <button
                 key={int.value}

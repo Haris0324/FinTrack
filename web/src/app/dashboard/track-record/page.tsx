@@ -145,7 +145,7 @@ export default function TrackRecordPage() {
           <section className="grid gap-6 lg:grid-cols-[0.9fr_1.1fr]">
             <div className="rounded-2xl border border-card-border bg-card p-5">
               <h2 className="text-sm font-bold text-foreground">Confusion matrix</h2>
-              <p className="mb-3 text-xs text-muted">Rows: what the model predicted · Columns: what BTC actually did (±0.5% in 3h)</p>
+              <p className="mb-3 text-xs text-muted">Rows: what the model predicted · Columns: what BTC actually did (±1% in 3h for the current model, ±0.5% for older predictions)</p>
               <table className="w-full text-center text-xs">
                 <thead>
                   <tr className="text-muted">

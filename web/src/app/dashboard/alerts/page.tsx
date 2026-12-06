@@ -32,7 +32,7 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from "recharts";
-import { useState, useMemo, useEffect, useCallback } from "react";
+import { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import { useTheme } from "@/components/providers/ThemeProvider";
 import toast from "react-hot-toast";
 import WhatsAppChannelCard from "@/components/notifications/WhatsAppChannelCard";
@@ -47,6 +47,8 @@ import {
   disableWebPushOnThisDevice,
   showBrowserAlertNotification,
 } from "@/lib/web-push-client";
+
+const PAGE_SIZE = 10;
 
 function browserTimeZone(): string {
   try {
@@ -119,6 +121,9 @@ export default function PredictionsAlerts() {
     overallSentiment: null,
   });
   const [categoryImpacts, setCategoryImpacts] = useState<any[]>([]);
+  const [categoryArticles, setCategoryArticles] = useState(0);
+  const [page, setPage] = useState<{ total: number; hasMore: boolean }>({ total: 0, hasMore: false });
+  const [loadingMore, setLoadingMore] = useState(false);
   const [predictionSeries, setPredictionSeries] = useState<any>({
     "24h": [],
     "48h": [],
@@ -127,6 +132,9 @@ export default function PredictionsAlerts() {
   const [prefs, setPrefs] = useState<NotificationPreferences>(
     DEFAULT_NOTIFICATION_PREFERENCES
   );
+  // Snapshot of the preferences stored on the server, to show "unsaved changes".
+  const [savedPrefsJson, setSavedPrefsJson] = useState("");
+  const prefsDirty = savedPrefsJson !== "" && JSON.stringify(prefs) !== savedPrefsJson;
   const [whatsappStatus, setWhatsappStatus] = useState({
     phone: "",
     phoneVerified: false,
@@ -136,17 +144,27 @@ export default function PredictionsAlerts() {
     channelUrl: "",
   });
 
+  const prefsDirtyRef = useRef(false);
+  useEffect(() => {
+    prefsDirtyRef.current = prefsDirty;
+  }, [prefsDirty]);
+
   const loadAlertsData = useCallback(async () => {
     try {
-      const res = await fetch("/api/alerts?limit=40", { cache: "no-store" });
+      const res = await fetch(`/api/alerts?limit=${PAGE_SIZE}&filter=${encodeURIComponent(alertFilter)}`, { cache: "no-store" });
       if (!res.ok) throw new Error("Failed to load alerts");
       const data = await res.json();
       if (data.success) {
         setAlerts(data.alerts || []);
+        if (data.page) setPage({ total: data.page.total, hasMore: data.page.hasMore });
+        if (typeof data.categoryArticles === "number") setCategoryArticles(data.categoryArticles);
         if (data.stats) setStats(data.stats);
         if (data.categoryImpacts) setCategoryImpacts(data.categoryImpacts);
         if (data.predictionSeries) setPredictionSeries(data.predictionSeries);
-        if (data.preferences) setPrefs(data.preferences);
+        if (data.preferences && !prefsDirtyRef.current) {
+          setPrefs(data.preferences);
+          setSavedPrefsJson(JSON.stringify(data.preferences));
+        }
         if (data.whatsappStatus) setWhatsappStatus(data.whatsappStatus);
       }
     } catch (err) {
@@ -155,14 +173,37 @@ export default function PredictionsAlerts() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [alertFilter]);
 
   useEffect(() => {
     void loadAlertsData();
   }, [loadAlertsData]);
 
+  const loadMoreAlerts = async () => {
+    setLoadingMore(true);
+    try {
+      const res = await fetch(
+        `/api/alerts?limit=${PAGE_SIZE}&skip=${alerts.length}&filter=${encodeURIComponent(alertFilter)}&pageOnly=1`,
+        { cache: "no-store" }
+      );
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || "Failed");
+      setAlerts((prev) => {
+        const seen = new Set(prev.map((a) => a._id));
+        return [...prev, ...(data.alerts || []).filter((a: AlertItem) => !seen.has(a._id))];
+      });
+      setPage({ total: data.page.total, hasMore: data.page.hasMore });
+    } catch {
+      toast.error("Could not load more alerts");
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
   const dismissAlert = async (alertId: string) => {
     setAlerts((prev) => prev.filter((a) => a._id !== alertId));
+    setPage((p) => ({ ...p, total: Math.max(0, p.total - 1) }));
+    setStats((st: typeof stats) => ({ ...st, activeAlertsCount: Math.max(0, (st.activeAlertsCount || 0) - 1) }));
     if (selectedAlert?._id === alertId) setSelectedAlert(null);
     try {
       const res = await fetch("/api/alerts", {
@@ -172,6 +213,8 @@ export default function PredictionsAlerts() {
       });
       if (res.ok) {
         toast.success("Alert dismissed");
+      } else {
+        toast.error("Failed to dismiss alert");
         void loadAlertsData();
       }
     } catch {
@@ -183,6 +226,7 @@ export default function PredictionsAlerts() {
     setAlerts((prev) =>
       prev.map((a) => (a._id === alertId ? { ...a, isRead: true } : a))
     );
+    setStats((st: typeof stats) => ({ ...st, unreadCount: Math.max(0, (st.unreadCount || 0) - 1) }));
     try {
       await fetch("/api/alerts", {
         method: "PATCH",
@@ -195,13 +239,14 @@ export default function PredictionsAlerts() {
   const markAllRead = async () => {
     setAlerts((prev) => prev.map((a) => ({ ...a, isRead: true })));
     try {
-      await fetch("/api/alerts", {
+      const res = await fetch("/api/alerts", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "markAllRead" }),
       });
+      if (!res.ok) throw new Error();
+      setStats((st: typeof stats) => ({ ...st, unreadCount: 0 }));
       toast.success("All alerts marked as read");
-      void loadAlertsData();
     } catch {
       toast.error("Failed to update alerts");
     }
@@ -237,6 +282,8 @@ export default function PredictionsAlerts() {
         return;
       }
       setPrefs(data.preferences);
+      setSavedPrefsJson(JSON.stringify(data.preferences));
+      prefsDirtyRef.current = false;
       toast.success("Alert preferences saved to profile!");
       setShowConfig(false);
       void loadAlertsData();
@@ -258,6 +305,8 @@ export default function PredictionsAlerts() {
       const data = await res.json();
       if (res.ok) {
         setPrefs(data.preferences);
+        setSavedPrefsJson(JSON.stringify(data.preferences));
+        prefsDirtyRef.current = false;
         toast.success("Reset alert preferences to default");
         void loadAlertsData();
       }
@@ -444,7 +493,10 @@ export default function PredictionsAlerts() {
 
             <button
               type="button"
-              onClick={() => setShowConfig(!showConfig)}
+              onClick={() => {
+                if (showConfig && prefsDirty && !window.confirm("You have unsaved alert settings. Close without saving?")) return;
+                setShowConfig(!showConfig);
+              }}
               className="flex items-center gap-2 px-4 py-2 bg-orange-500 text-white text-xs font-bold rounded-xl hover:bg-orange-600 transition-colors shadow-lg shadow-orange-500/20 cursor-pointer"
             >
               <Settings2 className="w-4 h-4" />
@@ -551,7 +603,7 @@ export default function PredictionsAlerts() {
               </div>
               <button
                 type="button"
-                onClick={() => setShowConfig(false)}
+                onClick={() => { if (prefsDirty && !window.confirm("You have unsaved alert settings. Close without saving?")) return; setShowConfig(false); }}
                 className="p-1.5 hover:bg-card-border/50 rounded-lg transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4 text-muted" />
@@ -997,7 +1049,12 @@ export default function PredictionsAlerts() {
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-3 pt-4 border-t border-card-border/40">
+            <div className="flex flex-wrap items-center justify-end gap-3 pt-4 border-t border-card-border/40">
+              {prefsDirty && (
+                <span data-testid="prefs-dirty" className="mr-auto inline-flex items-center gap-1.5 rounded-full border border-orange-500/30 bg-orange-500/10 px-3 py-1 text-[11px] font-semibold text-orange-500">
+                  <span className="h-1.5 w-1.5 rounded-full bg-orange-500" /> Unsaved changes — click Save Settings to apply them
+                </span>
+              )}
               <button
                 type="button"
                 disabled={savingPrefs}
@@ -1024,14 +1081,14 @@ export default function PredictionsAlerts() {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
           {/* Prediction Chart (Live BTC + XGBoost Curve) */}
           <div className="lg:col-span-2 p-5 rounded-xl bg-card border border-card-border">
-            <div className="flex items-center justify-between mb-6">
-              <div>
+            <div className="flex flex-wrap items-start justify-between gap-3 mb-6">
+              <div className="min-w-0 flex-1">
                 <h3 className="text-sm font-bold text-foreground">Price Movement Prediction</h3>
                 <p className="text-[10px] text-muted">
                   Live BTC price projected by the confidence-weighted average of the XGBoost 3h estimates published in the selected window (not a guaranteed forecast)
                 </p>
               </div>
-              <div className="flex p-1 bg-background rounded-lg border border-card-border">
+              <div className="flex shrink-0 p-1 bg-background rounded-lg border border-card-border">
                 {(["24h", "48h", "7d"] as const).map((tf) => (
                   <button
                     key={tf}
@@ -1199,30 +1256,40 @@ export default function PredictionsAlerts() {
                 Impact by Category
               </h3>
               <div className="space-y-5">
+                {categoryImpacts.length === 0 && (
+                  <p className="text-xs text-muted">No analysed articles in the live feed yet.</p>
+                )}
                 {categoryImpacts.map((item) => (
                   <div key={item.name}>
-                    <div className="flex justify-between items-center text-[11px] mb-2">
-                      <span className="text-foreground font-medium">
+                    <div className="flex justify-between items-center gap-3 text-[11px] mb-2">
+                      <span className="text-foreground font-medium min-w-0 truncate">
                         {item.name}{" "}
                         <span className="text-[10px] text-muted">
-                          ({item.articles} news)
+                          ({item.articles} of {categoryArticles} news)
                         </span>
                       </span>
-                      <div className="flex items-center gap-1">
-                        <TrendingUp className="w-3 h-3 text-success" />
+                      <div className="flex shrink-0 items-center gap-1" title="Average predicted 3-hour move of these articles">
+                        {item.netDirection === "BEARISH" ? (
+                          <TrendingDown className="w-3 h-3 text-danger" />
+                        ) : item.netDirection === "BULLISH" ? (
+                          <TrendingUp className="w-3 h-3 text-success" />
+                        ) : null}
                         <span className="text-foreground font-bold">
-                          {item.impact}
+                          {item.avgMovePct === null ? "—" : `±${item.avgMovePct.toFixed(2)}%`}
                         </span>
                       </div>
                     </div>
                     <div className="w-full h-1.5 bg-card-border/50 rounded-full overflow-hidden">
                       <div
-                        className={`h-full ${
-                          item.val > 55 ? "bg-success" : "bg-primary"
+                        className={`h-full rounded-full transition-[width] duration-700 ${
+                          item.netDirection === "BEARISH" ? "bg-danger" : item.netDirection === "BULLISH" ? "bg-success" : "bg-primary"
                         }`}
-                        style={{ width: `${item.val}%` }}
+                        style={{ width: `${item.sharePct}%` }}
                       />
                     </div>
+                    <p className="mt-1 text-[10px] text-muted">
+                      {item.sharePct}% of articles · {item.predictedUp} predicted up · {item.predictedDown} predicted down
+                    </p>
                   </div>
                 ))}
               </div>
@@ -1244,7 +1311,7 @@ export default function PredictionsAlerts() {
                 {stats.overallSentiment ?? "—"}
               </p>
               <p className="text-[10px] text-muted leading-relaxed">
-                Computed live across active financial news categories in MongoDB.
+                Majority FinBERT sentiment of the articles in the live feed. Bars show each category&apos;s share of articles; the figure is the average predicted 3-hour move.
               </p>
             </div>
           </div>
@@ -1443,6 +1510,23 @@ export default function PredictionsAlerts() {
                     </div>
                   );
                 })}
+                <div className="flex flex-col items-center gap-2 pt-2 sm:flex-row sm:justify-between">
+                  <p className="text-[11px] text-muted" data-testid="alerts-count">
+                    Showing {filteredAlerts.length} of {page.total} alerts
+                  </p>
+                  {page.hasMore && (
+                    <button
+                      type="button"
+                      onClick={() => void loadMoreAlerts()}
+                      disabled={loadingMore}
+                      data-tour="alerts-load-more"
+                      className="inline-flex items-center gap-2 rounded-xl border border-card-border bg-card px-4 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-card-border/60 disabled:opacity-60 cursor-pointer"
+                    >
+                      {loadingMore ? <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" /> : <RotateCcw className="h-3.5 w-3.5 rotate-180 text-primary" />}
+                      {loadingMore ? "Loading…" : `Load more news (${page.total - filteredAlerts.length} more)`}
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -1473,6 +1557,7 @@ export default function PredictionsAlerts() {
                 </div>
                 <button
                   type="button"
+                  aria-label="Close alert details"
                   onClick={() => setSelectedAlert(null)}
                   className="p-1.5 rounded-lg hover:bg-card-border/50 text-muted hover:text-foreground cursor-pointer"
                 >

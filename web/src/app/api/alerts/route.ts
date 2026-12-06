@@ -43,7 +43,11 @@ export async function GET(req: Request) {
     }
 
     const { searchParams } = new URL(req.url);
-    const limit = Math.min(100, Math.max(1, parseInt(searchParams.get('limit') || '30')));
+    const limit = Math.min(100, Math.max(1, parseInt(searchParams.get('limit') || '10') || 10));
+    const skip = Math.min(5000, Math.max(0, parseInt(searchParams.get('skip') || '0') || 0));
+    const filter = String(searchParams.get('filter') || 'ALL').toUpperCase();
+    // "Load more" requests only need the next page of alerts, not the charts and statistics again.
+    const pageOnly = searchParams.get('pageOnly') === '1';
 
     await connectToDatabase();
     const userId = (session.user as any).id;
@@ -89,7 +93,7 @@ export async function GET(req: Request) {
     const inQuietHours = isWithinQuietHours(prefs.quietHours);
     const newAlertsToInsert: any[] = [];
 
-    for (const article of recentNews.slice(0, 30)) {
+    for (const article of recentNews) {
       const artId = String(article._id);
       if (existingArticleIds.has(artId)) continue;
 
@@ -173,7 +177,11 @@ export async function GET(req: Request) {
         isRead: false,
         isDismissed: false,
         priceAtAlert: article.price_at_news || null,
-        historicalSimilarity: article.historical_pattern_similarity || '82.0%',
+        // Similarity with the closest real past headline (relevance filter); empty when there is no confident match.
+        historicalSimilarity:
+          typeof article.matched_past_event?.similarity === 'number'
+            ? `${Math.round(article.matched_past_event.similarity * 100)}% similar to "${String(article.matched_past_event.title || '').slice(0, 120)}" (${article.matched_past_event.date || ''}, BTC ${article.matched_past_event.btc_move_3h_pct > 0 ? '+' : ''}${article.matched_past_event.btc_move_3h_pct}% in 3h)`
+            : article.historical_pattern_similarity || '',
         whatsappMessage: formatWhatsAppPredictionMessage(
           {
             title: article.title || 'Market Signal Detected',
@@ -198,11 +206,29 @@ export async function GET(req: Request) {
       await AlertNotification.insertMany(newAlertsToInsert, { ordered: false }).catch(() => {});
     }
 
-    // 2. Fetch user's active & non-dismissed alerts
-    const alerts = await AlertNotification.find({ userId, isDismissed: false })
-      .sort({ publishedAt: -1, createdAt: -1 })
-      .limit(limit)
-      .lean();
+    // 2. Fetch one page of the user's active (non-dismissed) alerts for the selected filter
+    const listQuery: Record<string, unknown> = { userId, isDismissed: false };
+    if (filter === 'HIGH IMPACT' || filter === 'MEDIUM IMPACT') listQuery.impactLevel = filter;
+    else if (filter === 'BATCHED') listQuery.deliveryMode = 'batched';
+    const [alerts, filteredTotal] = await Promise.all([
+      AlertNotification.find(listQuery).sort({ publishedAt: -1, createdAt: -1, _id: -1 }).skip(skip).limit(limit).lean(),
+      AlertNotification.countDocuments(listQuery),
+    ]);
+    const page = {
+      skip,
+      limit,
+      filter,
+      returned: alerts.length,
+      total: filteredTotal,
+      hasMore: skip + alerts.length < filteredTotal,
+    };
+    if (pageOnly) {
+      return NextResponse.json(
+        { success: true, alerts: alerts.map((a: any) => ({ ...a, _id: String(a._id) })), page },
+        { headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+    const activeAlertsCount = await AlertNotification.countDocuments({ userId, isDismissed: false });
 
     const unreadCount = await AlertNotification.countDocuments({
       userId,
@@ -221,14 +247,12 @@ export async function GET(req: Request) {
       digestSent: false,
     });
 
-    // 3. Compute dynamic Category Impact Breakdown from real news articles
-    const categoryBuckets: Record<string, { count: number; totalMove: number; bullish: number }> = {
-      Regulation: { count: 0, totalMove: 0, bullish: 0 },
-      Adoption: { count: 0, totalMove: 0, bullish: 0 },
-      Market: { count: 0, totalMove: 0, bullish: 0 },
-      Technology: { count: 0, totalMove: 0, bullish: 0 },
-      'Macro Econ': { count: 0, totalMove: 0, bullish: 0 },
-    };
+    // 3. Category breakdown from the real articles in the live feed (no default or invented values):
+    //    share of articles per topic, mean |predicted 3h move| and how many were predicted up / down.
+    const categoryBuckets: Record<string, { count: number; moves: number[]; up: number; down: number }> = {};
+    for (const name of ['Regulation', 'Adoption', 'Market', 'Technology', 'Macro Econ']) {
+      categoryBuckets[name] = { count: 0, moves: [], up: 0, down: 0 };
+    }
 
     let bullishCount = 0;
     let bearishCount = 0;
@@ -239,18 +263,15 @@ export async function GET(req: Request) {
       const topic = detectArticleTopic(art.title || '', art.entities || []);
       const mappedKey = topic === 'Bitcoin' || topic === 'Security' ? 'Market' : topic;
       const bucket = categoryBuckets[mappedKey] || categoryBuckets.Market;
-      const move = Math.abs(
-        parseFloat(String(art.estimated_price_change_pct || '0').replace('%', '').replace('+', '')) || 0.8
-      );
       bucket.count += 1;
-      bucket.totalMove += move;
+      const move = parseFloat(String(art.estimated_price_change_pct ?? '').replace('%', '').replace('+', ''));
+      if (Number.isFinite(move)) bucket.moves.push(Math.abs(move));
+      const dir = String(art.predicted_direction || '').toUpperCase();
+      if (dir === 'BULLISH') bucket.up += 1;
+      if (dir === 'BEARISH') bucket.down += 1;
       const sent = String(art.sentiment || '').toUpperCase();
-      if (sent === 'POSITIVE') {
-        bucket.bullish += 1;
-        bullishCount += 1;
-      } else if (sent === 'NEGATIVE') {
-        bearishCount += 1;
-      }
+      if (sent === 'POSITIVE') bullishCount += 1;
+      else if (sent === 'NEGATIVE') bearishCount += 1;
       const rawScore = typeof art.score === 'number' ? art.score : parseFloat(String(art.score || '0'));
       if (rawScore > 0) {
         confidenceSum += rawScore > 1 ? rawScore : rawScore * 100;
@@ -258,16 +279,18 @@ export async function GET(req: Request) {
       }
     }
 
+    const totalArticles = recentNews.length;
     const categoryImpacts = Object.entries(categoryBuckets).map(([name, stat]) => {
-      const score = stat.count > 0
-        ? Math.min(96, Math.round(35 + (stat.totalMove / stat.count) * 18 + Math.min(25, stat.count * 2)))
-        : 40;
-      const netBull = stat.count > 0 && stat.bullish >= stat.count / 2;
+      const avgMove = stat.moves.length ? stat.moves.reduce((x, y) => x + y, 0) / stat.moves.length : null;
+      const net = stat.up > stat.down ? 'BULLISH' : stat.down > stat.up ? 'BEARISH' : stat.count ? 'NEUTRAL' : null;
       return {
         name,
-        val: score,
-        impact: `${netBull ? '+' : ''}${score}`,
         articles: stat.count,
+        sharePct: totalArticles ? Math.round((stat.count / totalArticles) * 100) : 0,
+        avgMovePct: avgMove === null ? null : Math.round(avgMove * 100) / 100,
+        predictedUp: stat.up,
+        predictedDown: stat.down,
+        netDirection: net,
       };
     });
 
@@ -358,7 +381,7 @@ export async function GET(req: Request) {
           targetPrice48h: step48,
           targetPrice7d: step7d,
           avgConfidence,
-          activeAlertsCount: alerts.length,
+          activeAlertsCount,
           highImpactActiveCount,
           unreadCount,
           batchedQueueCount,
@@ -366,7 +389,9 @@ export async function GET(req: Request) {
           overallSentiment,
         },
         categoryImpacts,
+        categoryArticles: totalArticles,
         predictionSeries,
+        page,
         preferences: prefs,
         whatsappStatus: {
           phone: user.phone || '',

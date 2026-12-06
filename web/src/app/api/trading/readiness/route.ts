@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth-options";
 import connectToDatabase from "@/lib/mongoose";
 import TradeQuoteRateLimit from "@/models/TradeQuoteRateLimit";
 import { keccak256, type Hex } from "viem";
+import { thornodeFetch } from "@/lib/thornode";
 import { readBoundedTradingJson } from "@/lib/trading-http";
 import { checkEthereumDestination } from "@/lib/ethereum-destination-check";
 
@@ -13,7 +14,7 @@ type Pair = "BTC_TO_ETH" | "ETH_TO_BTC";
 type JsonRecord = Record<string, unknown>;
 const BASE_UNITS = BigInt(100_000_000);
 const ETHEREUM_RPC = "https://ethereum-rpc.publicnode.com";
-const THORNODE_INBOUND_ENDPOINT = "https://thornode.ninerealms.com/thorchain/inbound_addresses";
+const THORNODE_INBOUND_PATH = "/thorchain/inbound_addresses";
 
 function isRecord(value: unknown): value is JsonRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -122,10 +123,7 @@ async function approvedRouterIsLive(address: string, expectedCodeHash: string): 
 
 async function currentInboundMatches(pair: Pair, deposit: JsonRecord): Promise<boolean> {
   try {
-    const response = await fetch(THORNODE_INBOUND_ENDPOINT, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(5_000),
-    });
+    const response = await thornodeFetch(THORNODE_INBOUND_PATH, 5_000);
     if (!response.ok) return false;
     const inbound: unknown = await readBoundedTradingJson(response);
     if (!Array.isArray(inbound)) return false;

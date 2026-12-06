@@ -27,9 +27,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "revised_dataset"))
+sys.path.insert(0, str(HERE.parent / "data_pipeline"))
+import btc_prices  # noqa: E402
 
 MODEL_DIR = Path(os.getenv("FINTRACK_V3_MODEL_DIR", str(HERE / "xgboost_model_v3")))
-KLINES = ["https://data-api.binance.vision/api/v3/klines", "https://api.binance.com/api/v3/klines"]
 HISTORY_DAYS = 32          # 30-day return / volatility features need 30 days + margin
 DIR_LABELS = ["BEARISH", "NEUTRAL", "BULLISH"]
 IMP_LABELS = ["LOW IMPACT", "MEDIUM IMPACT", "HIGH IMPACT"]
@@ -79,31 +80,16 @@ def _load() -> bool:
 def _candles():
     """Binance BTCUSDT 1m bars for the last HISTORY_DAYS, refreshed incrementally (at most once a minute)."""
     import pandas as pd
-    import requests
 
     now_min = int(time.time() // 60)
     bars = _state["bars"]
     if bars is not None and time.time() - _state["bars_at"] < 60:
         return bars
     start = int(bars["minute"].max()) + 1 if bars is not None and len(bars) else now_min - HISTORY_DAYS * 1440
-    rows = []
-    while start < now_min:
-        data = None
-        for url in KLINES:
-            try:
-                r = requests.get(url, params={"symbol": "BTCUSDT", "interval": "1m", "startTime": start * 60000, "limit": 1000}, timeout=15)
-                if r.status_code == 200:
-                    data = r.json()
-                    break
-            except requests.RequestException:
-                continue
-        if not data:
-            break
-        rows += [(int(k[0]) // 60000, float(k[1]), float(k[2]), float(k[3]), float(k[4]), float(k[5])) for k in data]
-        start = int(data[-1][0]) // 60000 + 1
-        if len(data) < 1000:
-            break
+    # Binance first, then Coinbase / Kraken (api.binance.com refuses US servers such as Render)
+    rows = btc_prices.bars_range(start, now_min)
     if rows:
+        print(f"[XGBoost v3] {len(rows)} new 1m candles from {btc_prices.last_source['name']}")
         new = pd.DataFrame(rows, columns=["minute", "open", "high", "low", "close", "volume"])
         new = new[new["minute"] < now_min]                      # drop the still-open minute
         bars = new if bars is None else pd.concat([bars, new]).drop_duplicates("minute")

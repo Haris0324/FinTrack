@@ -6,7 +6,8 @@ import {
   Activity, AlertTriangle, BellRing, Brain, Check, Clock3, FileText, Loader2, 
   Plus, RefreshCw, Rss, ShieldCheck, Users, TrendingUp, Cpu, Server, Database, 
   Globe, ArrowUpRight, BarChart3, Sliders, ExternalLink, ShieldAlert, Sparkles,
-  Zap, CheckCircle2, ChevronRight, Layers, Eye, MessageSquare
+  Zap, CheckCircle2, ChevronRight, Layers, Eye, MessageSquare,
+  Filter,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { 
@@ -19,6 +20,7 @@ import AdminPerformancePanel from "./performance-panel";
 import AdminEngagementPanel from "./engagement-panel";
 import TradingViewChart from "@/components/admin/TradingViewChart";
 import TradingViewGauge from "@/components/admin/TradingViewGauge";
+import { setGuideContext } from "@/components/guide/FeatureGuide";
 
 type Source = { name: string; url: string; enabled: boolean; articles24h: number };
 type HourlyPoint = { time: string; articles: number; highImpact: number };
@@ -52,6 +54,7 @@ type Overview = {
     whatsappChannelUrl?: string;
     whatsappWebhookUrl?: string;
     whatsappAutoBroadcast?: boolean;
+    whatsappBroadcastLevel?: string;
     batchDigestIntervalMins?: number;
     priceAlertThresholdPct?: number;
     whatsappProvider?: { autoPostReady: boolean; otpVerification: boolean; url: string | null };
@@ -69,6 +72,11 @@ type Overview = {
   };
   logs: { _id: string; action: string; status: string; type: string; createdAt: string; ip?: string }[];
   predictionEngines?: Array<{ engine: string; count: number }>;
+  relevanceFilter?: {
+    skippedLast3Days: number;
+    skippedAllTime: number | null;
+    recent: Array<{ title: string; source: string; link: string; reasons: string[]; score: number | null; at: string | null }>;
+  };
   model: null | { 
     version: string; 
     directionAccuracy: number | null; 
@@ -112,6 +120,7 @@ export default function AdminPanel() {
   const [whatsappChannelUrl, setWhatsappChannelUrl] = useState("");
   const [whatsappWebhookUrl, setWhatsappWebhookUrl] = useState("");
   const [whatsappAutoBroadcast, setWhatsappAutoBroadcast] = useState(true);
+  const [whatsappBroadcastLevel, setWhatsappBroadcastLevel] = useState("high");
   const [batchDigestIntervalMins, setBatchDigestIntervalMins] = useState("60");
   const [priceAlertThresholdPct, setPriceAlertThresholdPct] = useState("3");
   const [waProvider, setWaProvider] = useState<{ autoPostReady: boolean; otpVerification: boolean } | null>(null);
@@ -122,6 +131,8 @@ export default function AdminPanel() {
   const [btcHigh, setBtcHigh] = useState<number | null>(null);
   const [btcLow, setBtcLow] = useState<number | null>(null);
   const [btcVolume, setBtcVolume] = useState<string>("0 BTC");
+
+  useEffect(() => { setGuideContext(activeTab); }, [activeTab]);
 
   useEffect(() => {
     let ws: WebSocket | null = null;
@@ -163,6 +174,7 @@ export default function AdminPanel() {
       setWhatsappChannelUrl(result.settings?.whatsappChannelUrl || "");
       setWhatsappWebhookUrl(result.settings?.whatsappWebhookUrl || "");
       setWhatsappAutoBroadcast(result.settings?.whatsappAutoBroadcast ?? true);
+      setWhatsappBroadcastLevel(result.settings?.whatsappBroadcastLevel || "high");
       setBatchDigestIntervalMins(String(result.settings?.batchDigestIntervalMins ?? 60));
       setPriceAlertThresholdPct(String(result.settings?.priceAlertThresholdPct ?? 3));
       setWaProvider(result.settings?.whatsappProvider ?? null);
@@ -253,6 +265,7 @@ export default function AdminPanel() {
           whatsappChannelUrl,
           whatsappWebhookUrl,
           whatsappAutoBroadcast,
+          whatsappBroadcastLevel,
           batchDigestIntervalMins: Number(batchDigestIntervalMins),
           priceAlertThresholdPct: Number(priceAlertThresholdPct),
         }),
@@ -351,13 +364,16 @@ export default function AdminPanel() {
       )}
 
       {/* Top Section Navigation Tabs (Organized so the page is clean, not crowded) */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 border-b border-card-border">
+      <div role="tablist" aria-label="Admin sections" className="flex items-center gap-2 overflow-x-auto pb-1 border-b border-card-border md:flex-wrap md:overflow-visible md:pb-3">
         {navTabs.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
           return (
             <button
               key={tab.id}
+              role="tab"
+              aria-selected={isActive}
+              data-admin-tab={tab.id}
               onClick={() => setActiveTab(tab.id as any)}
               className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
                 isActive
@@ -731,7 +747,7 @@ export default function AdminPanel() {
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
             <div className={`${card} p-4`}>
               <span className="text-xs text-muted block mb-1">Model Version</span>
-              <span className="text-xl font-bold text-foreground">{data?.model?.version || "Unavailable"}</span>
+              <span className="block break-all text-lg font-bold leading-tight text-foreground" title={data?.model?.version || undefined}>{data?.model?.version || "Unavailable"}</span>
               <span className="text-[10px] text-muted block mt-1">{data?.model?.trainingSamples ? `Trained on ${data.model.trainingSamples.toLocaleString()} news events` : "Trained on news features"}</span>
             </div>
             <div className={`${card} p-4`}>
@@ -786,6 +802,32 @@ export default function AdminPanel() {
                     </p>
                   )}
                 </div>
+              )}
+            </div>
+
+            {/* Relevance filter audit */}
+            <div className={`${card} p-5 shadow-sm lg:col-span-2`}>
+              <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
+                <Filter className="h-4 w-4 text-primary" />
+                News relevance filter
+              </h3>
+              <p className="text-xs text-muted mb-4">
+                Spare articles skipped before prediction. Anything mentioning Bitcoin, crypto, a macro/regulatory BTC driver, a watch keyword,
+                or matching what is moving BTC right now is always kept.
+                {" "}Skipped in the last 3 days: <strong className="text-foreground">{data?.relevanceFilter?.skippedLast3Days ?? "—"}</strong>
+                {data?.relevanceFilter?.skippedAllTime != null && <> · all time: <strong className="text-foreground">{data.relevanceFilter.skippedAllTime}</strong></>}
+              </p>
+              {(data?.relevanceFilter?.recent || []).length === 0 ? (
+                <p className="text-xs text-muted">Nothing skipped yet (the list fills after the next pipeline cycle).</p>
+              ) : (
+                <ul className="divide-y divide-card-border">
+                  {(data?.relevanceFilter?.recent || []).map((f, i) => (
+                    <li key={i} className="py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs">
+                      <span className="text-foreground line-clamp-1">{f.link ? <a href={f.link} target="_blank" rel="noopener noreferrer" className="hover:text-primary">{f.title}</a> : f.title}</span>
+                      <span className="text-muted shrink-0">{f.reasons.join(" · ") || "no BTC connection"}</span>
+                    </li>
+                  ))}
+                </ul>
               )}
             </div>
 
@@ -910,6 +952,19 @@ export default function AdminPanel() {
                       <span>Auto-Broadcast BTC Signals</span>
                     </label>
                   </div>
+
+                  <label className="block text-foreground">
+                    <span className="text-[11px] text-muted">Which predictions are posted to the channel (max 5 per pipeline cycle, never the same article twice)</span>
+                    <select
+                      value={whatsappBroadcastLevel}
+                      onChange={(e) => setWhatsappBroadcastLevel(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-card-border bg-card px-3 py-1.5 text-xs text-foreground outline-none focus:border-emerald-500"
+                    >
+                      <option value="high">High impact only (predicted move ≥ high-impact threshold)</option>
+                      <option value="medium">Medium and high impact</option>
+                      <option value="all">Every new prediction (demo / testing)</option>
+                    </select>
+                  </label>
 
                   <input
                     type="text"

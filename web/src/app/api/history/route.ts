@@ -61,8 +61,12 @@ export async function GET() {
       return {
         _id: item._id.toString(),
         date: pubDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-        match: sim !== null ? `${sim.toFixed(1)}% Match` : 'Match n/a',
-        similarityNum: sim ?? 0,
+        // real nearest past headline (relevance filter); older articles only have the model's confidence
+        match: item.matched_past_event
+          ? `${Math.round(item.matched_past_event.similarity * 100)}% similar to a past event`
+          : sim !== null ? `${sim.toFixed(1)}% model confidence` : 'n/a',
+        similarityNum: item.matched_past_event ? Math.round(item.matched_past_event.similarity * 100) : sim ?? 0,
+        pastEvent: item.matched_past_event || null,
         title: item.title,
         impact: item.estimated_price_change_pct || '—',
         direction: item.predicted_direction || 'NEUTRAL',

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { LayoutDashboard, History, Bell, ArrowLeftRight, Link2, Gauge, ShieldCheck, Crosshair, FlaskConical, Target, Bookmark } from "lucide-react";
 import { useSession } from "next-auth/react";
+import { motion } from "framer-motion";
 import { usePathname } from "next/navigation";
 
 export default function Sidebar({ isOpen, setIsOpen }: { isOpen?: boolean, setIsOpen?: (v: boolean) => void }) {
@@ -65,14 +66,23 @@ export default function Sidebar({ isOpen, setIsOpen }: { isOpen?: boolean, setIs
                 key={i}
                 href={item.href}
                 onClick={() => setIsOpen?.(false)}
-                className={`flex items-center gap-3 px-4 py-2.5 rounded-lg text-sm font-medium transition-colors ${
-                  isActive 
-                    ? "bg-primary text-white" 
+                className={`relative flex items-center gap-3 px-4 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                  isActive
+                    ? "text-white"
                     : "text-muted hover:bg-card hover:text-foreground"
                 }`}
               >
-                {item.icon}
-                {item.label}
+                {isActive && (
+                  <motion.span
+                    layoutId="sidebar-active"
+                    className="absolute inset-0 rounded-lg bg-gradient-to-r from-primary to-orange-500 shadow-md shadow-primary/25"
+                    transition={{ type: "spring", stiffness: 380, damping: 32 }}
+                  />
+                )}
+                <span className="relative z-10 flex items-center gap-3">
+                  {item.icon}
+                  {item.label}
+                </span>
               </Link>
             );
           })}
