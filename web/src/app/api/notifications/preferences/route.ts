@@ -10,6 +10,7 @@ import {
   mergeNotificationPreferences,
 } from '@/lib/notifications';
 import { headers } from 'next/headers';
+import { getWhatsAppChannelInfo } from '@/lib/whatsapp-provider';
 
 export const dynamic = 'force-dynamic';
 
@@ -42,17 +43,11 @@ export async function GET() {
       preferences,
       phone: user.phone || '',
       phoneVerified: Boolean(user.phoneVerified),
+      phoneVerificationMethod: user.phoneVerificationMethod || (user.phoneVerified ? 'format_only' : ''),
       whatsappOptIn: Boolean(user.whatsappOptIn),
       whatsappFollowedAt: user.whatsappFollowedAt || null,
       pushRegistered: Boolean(user.pushSubscription),
-      whatsappChannel: {
-        enabled: adminConfig?.whatsappChannelEnabled ?? true,
-        name: adminConfig?.whatsappChannelName || 'FinTrack Official BTC Signals',
-        url:
-          adminConfig?.whatsappChannelUrl ||
-          process.env.NEXT_PUBLIC_WHATSAPP_CHANNEL_URL ||
-          'https://whatsapp.com/channel/0029VbFinTrackSignals',
-      },
+      whatsappChannel: getWhatsAppChannelInfo(adminConfig),
     });
   } catch (error) {
     console.error('Fetch notification preferences error:', error);

@@ -7,6 +7,7 @@ import ActivityLog from '@/models/ActivityLog';
 import mongoose from 'mongoose';
 import { mergeNotificationPreferences } from '@/lib/notifications';
 import { headers } from 'next/headers';
+import { resolveChannelUrl } from '@/lib/whatsapp-provider';
 
 export async function POST() {
   try {
@@ -44,6 +45,17 @@ export async function POST() {
       );
     }
 
+    const channelUrl = resolveChannelUrl(adminConfig?.whatsappChannelUrl);
+    if (!channelUrl) {
+      return NextResponse.json(
+        {
+          error:
+            'The administrator has not published the FinTrack WhatsApp Channel link yet (Admin Panel → Alert settings → WhatsApp Channel URL).',
+          code: 'CHANNEL_URL_NOT_CONFIGURED',
+        },
+        { status: 503 }
+      );
+    }
     const merged = mergeNotificationPreferences(user.notificationPreferences, true);
     merged.channels.whatsapp = true;
 
@@ -52,10 +64,6 @@ export async function POST() {
     user.notificationPreferences = merged;
     await user.save();
 
-    const channelUrl =
-      adminConfig?.whatsappChannelUrl ||
-      process.env.NEXT_PUBLIC_WHATSAPP_CHANNEL_URL ||
-      'https://whatsapp.com/channel/0029VbFinTrackSignals';
     const channelName = adminConfig?.whatsappChannelName || 'FinTrack Official BTC Signals';
 
     try {

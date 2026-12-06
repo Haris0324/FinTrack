@@ -53,6 +53,10 @@ const AlertNotificationSchema = new mongoose.Schema({
     type: String,
     default: 'Market',
   },
+  watchKeyword: {
+    type: String,
+    default: '',
+  },
   channelsDispatched: {
     type: [String],
     default: [],

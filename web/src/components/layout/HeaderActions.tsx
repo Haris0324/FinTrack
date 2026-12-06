@@ -53,13 +53,16 @@ export default function HeaderActions() {
               !seenAlertIdsRef.current.has(item._id) &&
               !item.isRead &&
               item.impactLevel === "HIGH IMPACT" &&
-              item.deliveryMode === "immediate"
+              item.deliveryMode === "immediate" &&
+              // the server already delivered a real Web Push for this alert
+              !(Array.isArray(item.channelsDispatched) && item.channelsDispatched.includes("web_push"))
             ) {
               void showBrowserAlertNotification({
                 title: `FinTrack: ${item.impactLevel}`,
                 body: `${item.title} (${item.predictedDirection} ${item.estimatedPriceChangePct})`,
                 url: "/dashboard/alerts",
-                tag: item._id,
+                // same tag as the server push, so the OS shows it only once
+                tag: item.articleId ? `alert-${item.articleId}` : item._id,
               });
             }
           }

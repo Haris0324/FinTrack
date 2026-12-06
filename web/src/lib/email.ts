@@ -169,3 +169,15 @@ export const sendNewsAlertEmail = async (
     `,
   });
 };
+
+/** Plain announcement e-mail from an administrator (Admin Panel → Announcements). */
+export const sendAnnouncementEmail = async (email: string, title: string, body: string) => {
+  const escape = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
+  await transporter.sendMail({
+    from: `"FinTrack" <${emailUser}>`,
+    to: email,
+    subject: `FinTrack announcement: ${title}`,
+    text: `${title}\n\n${body}\n\n— FinTrack`,
+    html: `<div style="font-family:Arial,sans-serif;max-width:560px"><h2 style="color:#f97316">${escape(title)}</h2><p style="white-space:pre-line;color:#333">${escape(body)}</p><p style="color:#888;font-size:12px">You receive this because System Updates are enabled in your FinTrack notification settings.</p></div>`,
+  });
+};

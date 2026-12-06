@@ -7,6 +7,7 @@ import ActivityLog from '@/models/ActivityLog';
 import { uploadToCloudinary } from '@/lib/cloudinary';
 import { validateWhatsAppPhone } from '@/lib/phone-validation';
 import { headers } from 'next/headers';
+import { whatsappProviderConfigured } from '@/lib/whatsapp-provider';
 
 export async function POST(req: Request) {
   try {
@@ -39,7 +40,21 @@ export async function POST(req: Request) {
           );
         }
         updateData.phone = validation.formattedPhone;
-        updateData.phoneVerified = true;
+        if (whatsappProviderConfigured()) {
+          // Live mode: a number only counts as verified after the WhatsApp code
+          // step. Keep verification if the number did not change.
+          const current = await User.findById((session.user as any).id).select('phone phoneVerified phoneVerificationMethod');
+          const unchanged = current?.phone === validation.formattedPhone && current?.phoneVerified;
+          updateData.phoneVerified = Boolean(unchanged);
+          updateData.phoneVerificationMethod = unchanged ? current?.phoneVerificationMethod || 'format_only' : '';
+          if (!unchanged) {
+            updateData.whatsappOptIn = false;
+            updateData["notificationPreferences.channels.whatsapp"] = false;
+          }
+        } else {
+          updateData.phoneVerified = true;
+          updateData.phoneVerificationMethod = 'format_only';
+        }
       }
     }
     if (company !== undefined) updateData.company = company;
@@ -54,7 +69,7 @@ export async function POST(req: Request) {
     const user = await User.findByIdAndUpdate(
       (session.user as any).id,
       { $set: updateData },
-      { new: true }
+      { returnDocument: "after" }
     );
 
     if (!user) {

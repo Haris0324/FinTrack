@@ -20,6 +20,16 @@ def run_pipeline_cycle():
     except Exception:
         # APScheduler keeps running, but the failure is visible in Render logs.
         logger.exception("Pipeline cycle failed; the next scheduled run will continue")
+    # Module 6 scheduled jobs (digests, quiet-hours release, price alerts, weekly
+    # reports) run even when scraping failed in this cycle.
+    try:
+        import notifier
+        from pipeline import connect_to_db
+        collection = connect_to_db()
+        if collection is not None:
+            logger.info("Notification jobs: %s", notifier.run_periodic_jobs(collection.database))
+    except Exception:
+        logger.exception("Notification jobs failed; they will retry next cycle")
 
 # Render uses one Gunicorn worker (see render.yaml), so this process owns the
 # scheduler.  The first cycle runs immediately after every restart/wake-up;

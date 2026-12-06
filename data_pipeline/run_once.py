@@ -9,4 +9,13 @@ from pipeline import process_and_store
 
 
 if __name__ == "__main__":
-    process_and_store()
+    try:
+        process_and_store()
+    finally:
+        # Module 6 scheduled jobs: digests, quiet-hours release, price alerts, weekly reports
+        import notifier
+        from pipeline import connect_to_db
+
+        collection = connect_to_db()
+        if collection is not None:
+            print("Notification jobs:", notifier.run_periodic_jobs(collection.database))
