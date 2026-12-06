@@ -87,6 +87,23 @@ export default function BitcoinTradingPage() {
         </div>
       </section>
 
+      <section className="flex flex-col gap-4 rounded-2xl border border-yellow-500/30 bg-gradient-to-r from-yellow-500/10 via-card to-card p-5 md:flex-row md:items-center md:justify-between md:p-6">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-[0.2em] text-yellow-500">Exchange account</p>
+          <h2 className="mt-1 text-lg font-bold text-foreground">Trade BTC on your Binance account</h2>
+          <p className="mt-1 max-w-2xl text-sm text-muted">
+            Connect a trade-only Binance API key (Testnet or live), check balances, and place market or limit BTC orders without leaving FinTrack.
+          </p>
+        </div>
+        <Link
+          href="/dashboard/exchange"
+          className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-primary-hover"
+        >
+          Open exchange trading
+          <ArrowUpRight className="h-4 w-4" />
+        </Link>
+      </section>
+
       <section className="grid gap-4 md:grid-cols-2">
         <div className="rounded-2xl border border-card-border bg-card p-5">
           <div className="flex items-center gap-2 text-sm font-semibold text-foreground"><ShieldCheck className="h-4 w-4 text-success" /> Wallet safety</div>
