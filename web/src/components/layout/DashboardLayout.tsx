@@ -4,7 +4,9 @@ import React, { useState, useEffect } from "react";
 import Sidebar from "./Sidebar";
 import HeaderActions from "./HeaderActions";
 import SessionTimeout from "../auth/SessionTimeout";
-import { Menu, Loader2 } from "lucide-react";
+import { Menu, Loader2, Compass } from "lucide-react";
+import { motion } from "framer-motion";
+import OnboardingTour, { openOnboardingTour } from "../onboarding/OnboardingTour";
 import { useSession, signOut } from "next-auth/react";
 import { usePathname, useRouter } from "next/navigation";
 
@@ -38,8 +40,15 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   if (status === "loading" || status === "unauthenticated") {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <Loader2 className="w-8 h-8 text-primary animate-spin" />
+      <div className="min-h-screen bg-background flex flex-col items-center justify-center gap-4">
+        <motion.div
+          initial={{ scale: 0.8, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          className="w-12 h-12 rounded-2xl bg-gradient-to-br from-primary via-orange-500 to-rose-500 flex items-center justify-center text-white font-bold text-2xl shadow-lg shadow-primary/30"
+        >
+          F
+        </motion.div>
+        <Loader2 className="w-5 h-5 text-primary animate-spin" />
       </div>
     );
   }
@@ -67,11 +76,28 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               ) : pageTitle}
             </h2>
           </div>
-          <HeaderActions />
+          <div className="flex items-center gap-2">
+            <button
+              onClick={openOnboardingTour}
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted hover:text-foreground hover:bg-card transition-colors"
+              title="Replay the FinTrack introduction"
+            >
+              <Compass className="w-4 h-4" /> Tour
+            </button>
+            <HeaderActions />
+          </div>
         </header>
         <main className="flex-1 p-4 md:p-8 overflow-x-hidden">
-          {children}
+          <motion.div
+            key={pathname}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.35, ease: [0.2, 0.8, 0.2, 1] }}
+          >
+            {children}
+          </motion.div>
         </main>
+        <OnboardingTour userKey={String((session?.user as any)?.id || session?.user?.email || "")} />
       </div>
     </div>
   );

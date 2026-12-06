@@ -250,7 +250,7 @@ export default function Dashboard() {
   };
 
   // 3-hour verification: the pipeline's stored result is authoritative (BTC price at news vs 3h later,
-  // +-0.5% neutral band). Before that, show live tracking from the real release price - no assumed prices.
+  // +-1% neutral band for v3 predictions, +-0.5% for older engines). Before that, show live tracking from the real release price - no assumed prices.
   const evaluateVerification = (item: any) => {
     const itemTime = new Date(item.published_at || item.scraped_at || item.createdAt || item.published || Date.now()).getTime();
     const ageMinutes = Math.floor((Date.now() - itemTime) / (60 * 1000));
@@ -270,7 +270,7 @@ export default function Dashboard() {
         currentPrice,
         actualPct,
         priceLabel: 'BTC 3h after news',
-        explanation: `${correct ? 'Prediction confirmed' : 'Prediction missed'}: predicted ${direction}, BTC actually moved ${actualPct >= 0 ? '+' : ''}${actualPct.toFixed(2)}% (${item.actual_direction_3h}) in the 3 hours after publication${initialPrice && currentPrice ? ` (${fmt(initialPrice)} ➔ ${fmt(currentPrice)})` : ''}. Moves within ±0.5% count as NEUTRAL.`,
+        explanation: `${correct ? 'Prediction confirmed' : 'Prediction missed'}: predicted ${direction}, BTC actually moved ${actualPct >= 0 ? '+' : ''}${actualPct.toFixed(2)}% (${item.actual_direction_3h}) in the 3 hours after publication${initialPrice && currentPrice ? ` (${fmt(initialPrice)} ➔ ${fmt(currentPrice)})` : ''}. Moves within ±${typeof item.verification_band_pct === 'number' ? item.verification_band_pct : 0.5}% count as NEUTRAL${item.verification_price_source ? ` (prices: ${item.verification_price_source})` : ''}. This is the prediction made when the article was published; it is never re-predicted.`,
       };
     }
 
@@ -320,6 +320,19 @@ export default function Dashboard() {
     return [];
   }, [metrics]);
 
+  // real 7-day bias: (positive - negative) / all analysed headlines
+  const sentimentBias = useMemo(() => {
+    const t = sentimentGraphData.reduce((a: any, d: any) => ({ pos: a.pos + (d.pos || 0), neg: a.neg + (d.neg || 0), all: a.all + (d.pos || 0) + (d.neg || 0) + (d.neu || 0) }), { pos: 0, neg: 0, all: 0 });
+    return t.all ? Math.round(((t.pos - t.neg) / t.all) * 100) : null;
+  }, [sentimentGraphData]);
+
+  // model confidence = top class probability (v3) or the stored similarity field (older engines)
+  const confidenceOf = (item: any): string => {
+    const probs = Object.values(item.direction_probabilities || {}).filter((v): v is number => typeof v === 'number');
+    if (probs.length) { const top = Math.max(...probs); return `${(top <= 1 ? top * 100 : top).toFixed(1)}%`; }
+    return item.historical_pattern_similarity || '—';
+  };
+
   return (
     <DashboardLayout>
       <motion.div 
@@ -331,7 +344,7 @@ export default function Dashboard() {
         
         {/* Top Stats Cards */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-          <div className="p-6 rounded-xl bg-card border border-card-border">
+          <div className="p-6 rounded-xl bg-card border border-card-border card-hover fade-up">
             <div className="flex items-center justify-between mb-4">
               <p className="text-xs font-medium text-muted">Bitcoin Price</p>
               <TrendingUp className={`w-4 h-4 ${btcChange.startsWith('+') ? 'text-success' : 'text-danger'}`} />
@@ -344,31 +357,31 @@ export default function Dashboard() {
             </p>
           </div>
 
-          <div className="p-6 rounded-xl bg-card border border-card-border">
+          <div className="p-6 rounded-xl bg-card border border-card-border card-hover fade-up">
             <div className="flex items-center justify-between mb-4">
               <p className="text-xs font-medium text-muted">Overall Sentiment</p>
               <Activity className="w-4 h-4 text-success" />
             </div>
             <h3 className="text-3xl font-bold text-success mb-1">
-              {metrics?.overallSentimentLabel || 'Positive'}
+              {metrics?.overallSentimentLabel || '—'}
             </h3>
             <p className="text-xs text-muted">
-              Score: {metrics?.overallSentimentScore || '+0.64'}
+              Score: {metrics?.overallSentimentScore ?? '—'}
             </p>
           </div>
 
-          <div className="p-6 rounded-xl bg-card border border-card-border">
+          <div className="p-6 rounded-xl bg-card border border-card-border card-hover fade-up">
             <div className="flex items-center justify-between mb-4">
               <p className="text-xs font-medium text-muted">Articles Scraped Today</p>
               <BarChart3 className="w-4 h-4 text-primary" />
             </div>
             <h3 className="text-3xl font-bold text-foreground mb-1">
-              {metrics?.articlesToday ? metrics.articlesToday.toLocaleString() : (newsData.length || '40')}
+              {metrics?.articlesToday ? metrics.articlesToday.toLocaleString() : newsData.length}
             </h3>
             <p className="text-xs text-muted">Active last 48 hours</p>
           </div>
 
-          <div className="p-6 rounded-xl bg-card border border-card-border">
+          <div className="p-6 rounded-xl bg-card border border-card-border card-hover fade-up">
             <div className="flex items-center justify-between mb-4">
               <p className="text-xs font-medium text-muted">High Impact News</p>
               <Bell className="w-4 h-4 text-danger" />
@@ -396,7 +409,7 @@ export default function Dashboard() {
             <div className="flex items-center gap-2">
               <span className="text-xs font-medium px-3 py-1 rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center gap-1.5">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                Market Pattern Analyzer Active
+                Checked against real BTC price after 3h
               </span>
               {activeXGBoostPredictions.length > 3 && (
                 <button
@@ -418,7 +431,7 @@ export default function Dashboard() {
                 const evalRes = evaluateVerification(item);
 
                 return (
-                  <div key={item._id || idx} className="p-4 rounded-lg bg-background border border-card-border flex flex-col justify-between gap-3 hover:border-orange-500/30 transition-all">
+                  <div key={item._id || idx} style={{ ["--d" as any]: `${idx * 90}ms` }} className="fade-up card-hover p-4 rounded-lg bg-background border border-card-border flex flex-col justify-between gap-3">
                     <div>
                       <div className="flex items-center justify-between gap-2 mb-2">
                         <span className={`text-[10px] font-bold px-2 py-0.5 rounded-sm ${
@@ -451,11 +464,11 @@ export default function Dashboard() {
                       </div>
 
                       <div>
-                        <span className="text-[9px] font-medium text-muted block uppercase tracking-wider">Similarity</span>
+                        <span className="text-[9px] font-medium text-muted block uppercase tracking-wider">Confidence</span>
                         <span className="text-xs font-extrabold text-purple-400">
-                          {item.historical_pattern_similarity || '—'}
+                          {confidenceOf(item)}
                         </span>
-                        <span className="text-[9px] text-muted block">Match</span>
+                        <span className="text-[9px] text-muted block">model</span>
                       </div>
 
                       {/* Clickable Status Badge for Detail Breakdown */}
@@ -467,15 +480,15 @@ export default function Dashboard() {
                         <span className="text-[9px] font-medium text-muted block uppercase tracking-wider group-hover:text-foreground">Status</span>
                         {evalRes.status === 'Verified' ? (
                           <span className="text-[10px] font-bold text-emerald-400 flex items-center justify-center gap-0.5 mt-0.5">
-                            <CheckCircle2 className="w-3 h-3 text-emerald-400" /> Verified
+                            <CheckCircle2 className="w-3 h-3 text-emerald-400" /> Correct
                           </span>
                         ) : evalRes.status === 'Unverified' ? (
                           <span className="text-[10px] font-bold text-rose-400 flex items-center justify-center gap-0.5 mt-0.5">
-                            <XCircle className="w-3 h-3 text-rose-400" /> Unverified
+                            <XCircle className="w-3 h-3 text-rose-400" /> Missed
                           </span>
                         ) : (
-                          <span className="text-[10px] font-bold text-amber-400 block mt-0.5">
-                            Pending
+                          <span className="text-[10px] font-bold text-amber-400 flex items-center justify-center gap-1 mt-0.5">
+                            <span className="live-dot w-1.5 h-1.5 rounded-full bg-amber-400" /> {evalRes.ageMinutes < 180 ? `${Math.ceil((180 - evalRes.ageMinutes) / 60)}h left` : 'Checking'}
                           </span>
                         )}
                         <span className="text-[9px] text-muted block underline decoration-dashed">3h Target</span>
@@ -542,7 +555,7 @@ export default function Dashboard() {
                   <div className="flex justify-between items-center text-xs">
                     <span className="text-muted">Verification Result:</span>
                     <span className={`font-bold ${selectedPrediction.evalRes.status === 'Verified' ? 'text-emerald-400' : (selectedPrediction.evalRes.status === 'Unverified' ? 'text-rose-400' : 'text-amber-400')}`}>
-                      {selectedPrediction.evalRes.status}
+                      {selectedPrediction.evalRes.status === 'Verified' ? 'Correct' : selectedPrediction.evalRes.status === 'Unverified' ? 'Missed' : 'Pending'}
                     </span>
                   </div>
                 </div>
@@ -550,6 +563,21 @@ export default function Dashboard() {
                 <p className="text-xs text-muted leading-relaxed bg-primary/5 p-3 rounded-lg border border-primary/10">
                   {selectedPrediction.evalRes.explanation}
                 </p>
+
+                {(selectedPrediction.relevance_reasons?.length > 0 || selectedPrediction.matched_past_event) && (
+                  <div className="space-y-2 text-xs">
+                    {selectedPrediction.relevance_reasons?.length > 0 && (
+                      <p className="text-muted"><span className="font-semibold text-foreground">Why this article was kept:</span> {selectedPrediction.relevance_reasons.join(' · ')}</p>
+                    )}
+                    {selectedPrediction.matched_past_event && (
+                      <div className="p-3 rounded-lg border border-purple-500/20 bg-purple-500/5">
+                        <p className="font-semibold text-purple-400 mb-1">Closest past market-moving headline ({Math.round(selectedPrediction.matched_past_event.similarity * 100)}% word similarity)</p>
+                        <p className="text-foreground">“{selectedPrediction.matched_past_event.title}”</p>
+                        <p className="text-muted mt-1">{selectedPrediction.matched_past_event.date} · BTC moved {selectedPrediction.matched_past_event.btc_move_3h_pct > 0 ? '+' : ''}{selectedPrediction.matched_past_event.btc_move_3h_pct}% in the next 3 hours</p>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div className="flex justify-end">
                   <button 
@@ -621,9 +649,9 @@ export default function Dashboard() {
                           </div>
 
                           <div className="text-center">
-                            <span className="text-[9px] font-medium text-muted block uppercase">Similarity</span>
+                            <span className="text-[9px] font-medium text-muted block uppercase">Confidence</span>
                             <span className="text-xs font-extrabold text-purple-400">
-                              {item.historical_pattern_similarity || '—'}
+                              {confidenceOf(item)}
                             </span>
                           </div>
 
@@ -634,11 +662,11 @@ export default function Dashboard() {
                             <span className="text-[9px] font-medium text-muted block uppercase">Status</span>
                             {evalRes.status === 'Verified' ? (
                               <span className="text-[10px] font-bold text-emerald-400 flex items-center justify-center gap-0.5">
-                                <CheckCircle2 className="w-3.5 h-3.5" /> Verified
+                                <CheckCircle2 className="w-3.5 h-3.5" /> Correct
                               </span>
                             ) : evalRes.status === 'Unverified' ? (
                               <span className="text-[10px] font-bold text-rose-400 flex items-center justify-center gap-0.5">
-                                <XCircle className="w-3.5 h-3.5" /> Unverified
+                                <XCircle className="w-3.5 h-3.5" /> Missed
                               </span>
                             ) : (
                               <span className="text-[10px] font-bold text-amber-400 block">
@@ -701,19 +729,20 @@ export default function Dashboard() {
 
             <div className="flex-1 w-full h-full -ml-2">
               {btcChartMode === "line" ? (
+                chartData.length === 0 ? <div className="skeleton h-full w-full" /> :
                 <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={chartData.length > 0 ? chartData : [{ time: 'Loading', price: 0 }]}>
+                  <AreaChart data={chartData}>
                     <defs>
                       <linearGradient id="colorPrice" x1="0" y1="0" x2="0" y2="1">
                         <stop offset="5%" stopColor={isDark ? "#F97316" : "#EA580C"} stopOpacity={isDark ? 0.35 : 0.25}/>
                         <stop offset="95%" stopColor={isDark ? "#F97316" : "#EA580C"} stopOpacity={0}/>
                       </linearGradient>
                     </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke={isDark ? "#1F2937" : "#E2E8F0"} vertical={true} />
+                    <CartesianGrid strokeDasharray="3 3" stroke={isDark ? "#1F2937" : "#E2E8F0"} vertical={false} />
                     <XAxis dataKey="time" stroke={isDark ? "#9CA3AF" : "#64748B"} fontSize={10} axisLine={false} tickLine={false} />
                     <YAxis stroke={isDark ? "#9CA3AF" : "#64748B"} fontSize={10} axisLine={false} tickLine={false} domain={['dataMin - 100', 'dataMax + 100']} />
                     <Tooltip content={<CustomPriceTooltip />} cursor={{ stroke: isDark ? "#9CA3AF" : "#64748B", strokeWidth: 1, strokeDasharray: '0' }} />
-                    <Area type="monotone" dataKey="price" stroke={isDark ? "#F97316" : "#EA580C"} strokeWidth={2} fillOpacity={1} fill="url(#colorPrice)" isAnimationActive={false} />
+                    <Area type="monotone" dataKey="price" stroke={isDark ? "#F97316" : "#EA580C"} strokeWidth={2} fillOpacity={1} fill="url(#colorPrice)" animationDuration={900} activeDot={{ r: 5, strokeWidth: 2, stroke: isDark ? '#0B0F19' : '#fff' }} />
                   </AreaChart>
                 </ResponsiveContainer>
               ) : (
@@ -735,9 +764,11 @@ export default function Dashboard() {
                   <h3 className="text-sm font-bold text-foreground">Sentiment Distribution (7 Days)</h3>
                   <p className="text-[11px] text-muted">Daily breakdown of positive, negative, and neutral headlines</p>
                   <div className="mt-0.5">
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 whitespace-nowrap inline-flex items-center">
-                      +64% Bullish Bias
-                    </span>
+                    {sentimentBias !== null && (
+                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border whitespace-nowrap inline-flex items-center ${sentimentBias >= 0 ? 'bg-emerald-500/10 text-emerald-500 border-emerald-500/20' : 'bg-rose-500/10 text-rose-500 border-rose-500/20'}`}>
+                        {sentimentBias >= 0 ? '+' : ''}{sentimentBias}% {sentimentBias >= 0 ? 'Bullish' : 'Bearish'} bias (positive − negative share, 7 days)
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>

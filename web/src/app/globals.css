@@ -123,3 +123,117 @@ body {
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
   background: var(--muted);
 }
+
+/* ───────────────────────── UI polish (motion, depth, charts) ───────────────────────── */
+html { scroll-behavior: smooth; }
+::selection { background: color-mix(in srgb, var(--primary) 35%, transparent); }
+
+/* soft animated aurora behind auth screens and hero areas */
+.aurora {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+.aurora::before,
+.aurora::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  width: 60vmax;
+  height: 60vmax;
+  border-radius: 9999px;
+  filter: blur(90px);
+  opacity: 0.22;
+  pointer-events: none;
+  animation: auroraDrift 18s ease-in-out infinite alternate;
+}
+.aurora::before { background: radial-gradient(circle, #f97316 0%, transparent 65%); top: -25vmax; left: -15vmax; }
+.aurora::after { background: radial-gradient(circle, #6366f1 0%, transparent 65%); bottom: -30vmax; right: -20vmax; animation-delay: -9s; }
+.light .aurora::before, .light .aurora::after { opacity: 0.14; }
+@keyframes auroraDrift {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  100% { transform: translate3d(6vmax, 4vmax, 0) scale(1.12); }
+}
+
+/* subtle dotted grid texture */
+.grid-texture {
+  background-image: radial-gradient(color-mix(in srgb, var(--muted) 22%, transparent) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+/* cards: lift + glow on hover (opt-in) */
+.card-hover {
+  transition: transform 0.25s cubic-bezier(.2,.8,.2,1), box-shadow 0.25s ease, border-color 0.25s ease;
+}
+.card-hover:hover {
+  transform: translateY(-3px);
+  border-color: color-mix(in srgb, var(--primary) 45%, var(--card-border));
+  box-shadow: 0 12px 32px -12px color-mix(in srgb, var(--primary) 35%, transparent);
+}
+
+/* entrance animation for any block: add .fade-up (optionally style="--d: 120ms") */
+.fade-up { animation: fadeUp 0.55s cubic-bezier(.2,.8,.2,1) both; animation-delay: var(--d, 0ms); }
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* loading skeleton */
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--card-border) 70%, transparent);
+  border-radius: 0.75rem;
+}
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--foreground) 8%, transparent), transparent);
+  animation: shimmer 1.4s infinite;
+}
+@keyframes shimmer { to { transform: translateX(100%); } }
+
+/* live indicator pulse */
+.live-dot { position: relative; }
+.live-dot::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 9999px;
+  border: 2px solid currentColor;
+  opacity: 0;
+  animation: ping 1.8s cubic-bezier(0, 0, .2, 1) infinite;
+}
+@keyframes ping { 0% { transform: scale(.6); opacity: .7; } 100% { transform: scale(1.6); opacity: 0; } }
+
+/* gradient border for highlighted cards */
+.gradient-border {
+  border: 1px solid transparent;
+  background:
+    linear-gradient(var(--card-bg), var(--card-bg)) padding-box,
+    linear-gradient(135deg, color-mix(in srgb, var(--primary) 70%, transparent), transparent 40%, color-mix(in srgb, #6366f1 60%, transparent)) border-box;
+}
+
+/* Recharts: consistent, calm chart chrome */
+.recharts-cartesian-grid line { stroke: color-mix(in srgb, var(--card-border) 80%, transparent); }
+.recharts-text { fill: var(--muted); font-size: 11px; }
+.recharts-tooltip-cursor { fill: color-mix(in srgb, var(--primary) 8%, transparent); }
+.recharts-default-tooltip {
+  background: var(--card-bg) !important;
+  border: 1px solid var(--card-border) !important;
+  border-radius: 12px !important;
+  box-shadow: 0 10px 30px -10px rgba(0,0,0,.45);
+}
+.recharts-surface:focus, .recharts-wrapper:focus, .recharts-sector:focus { outline: none; }
+
+/* keyboard focus that is visible but not loud */
+:where(a, button, input, select, textarea):focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--primary) 70%, transparent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}

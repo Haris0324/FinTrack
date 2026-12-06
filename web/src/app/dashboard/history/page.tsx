@@ -36,6 +36,7 @@ interface SimilarCurrentEventItem {
   sentiment: string;
   category: string;
   link?: string;
+  pastEvent?: { title: string; date: string; btc_move_3h_pct: number; similarity: number } | null;
 }
 
 interface HistoryData {
@@ -422,7 +423,7 @@ export default function HistoricalPatterns() {
                 <div 
                   key={event._id} 
                   onClick={() => event.link && window.open(event.link, '_blank')}
-                  className="group p-4 bg-background border border-card-border/60 rounded-xl hover:border-primary/40 hover:bg-card-border/10 transition-all cursor-pointer flex items-center justify-between gap-4"
+                  className="group card-hover p-4 bg-background border border-card-border/60 rounded-xl hover:bg-card-border/10 cursor-pointer flex items-center justify-between gap-4"
                 >
                   <div className="space-y-1.5 flex-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
@@ -453,6 +454,11 @@ export default function HistoricalPatterns() {
                         <span className="text-[10px] text-muted">Model Confidence: <strong className="text-foreground">{event.confidence}</strong></span>
                       </div>
                     </div>
+                    {event.pastEvent && (
+                      <p className="text-[10px] text-muted pt-1 line-clamp-2">
+                        <span className="text-purple-400 font-semibold">Past match ({event.pastEvent.date}):</span> “{event.pastEvent.title}” → BTC {event.pastEvent.btc_move_3h_pct > 0 ? '+' : ''}{event.pastEvent.btc_move_3h_pct}% in 3h
+                      </p>
+                    )}
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {event.link && (
