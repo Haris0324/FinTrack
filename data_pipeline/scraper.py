@@ -15,7 +15,7 @@ from pymongo import MongoClient
 for resource in ['tokenizers/punkt', 'tokenizers/punkt_tab', 'corpora/stopwords']:
     try:
         nltk.data.find(resource)
-    except LookupError:
+    except (LookupError, OSError):
         res_name = resource.split('/')[-1]
         try:
             nltk.download(res_name, quiet=True)
@@ -31,15 +31,9 @@ RSS_FEEDS = [
     "https://news.google.com/rss/search?q=bitcoin+bloomberg"
 ]
 
-# Broad enough to keep macro/regulatory stories that move BTC, but rejects
-# generic crypto noise before it reaches the NLP and XGBoost stages.
-RELEVANCE_TERMS = (
-    "bitcoin", "btc", "crypto", "cryptocurrency", "digital asset", "blockchain",
-    "ethereum", "etf", "sec", "federal reserve", "fed", "interest rate",
-    "inflation", "cpi", "jobs report", "treasury", "binance", "coinbase",
-    "blackrock", "microstrategy", "mining", "halving", "stablecoin", "tether",
-    "hack", "exploit", "regulation", "sanction", "tariff", "recession"
-)
+import sys
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "nlp_engine")))
+import news_relevance  # noqa: E402  (relevance filter: keep BTC / crypto / macro / historically market-moving news)
 
 def normalize_title(title: str) -> str:
     """Normalize titles so syndicated copies share one event fingerprint."""
@@ -54,8 +48,45 @@ def article_fingerprint(title: str, published_at: datetime) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 def is_relevant_story(title: str, summary: str) -> bool:
-    text = f"{title} {summary}".lower()
-    return any(term in text for term in RELEVANCE_TERMS)
+    """Kept for backwards compatibility; the pipeline uses news_relevance.assess() for decisions."""
+    return news_relevance.assess(title, summary)["keep"]
+
+def recent_btc_titles(hours: int = 48) -> list[str]:
+    """Bitcoin headlines stored in the last `hours` (gives the filter the current market context)."""
+    mongo_uri = os.getenv("MONGODB_URI")
+    if not mongo_uri:
+        return []
+    client = None
+    try:
+        client = MongoClient(mongo_uri, serverSelectionTimeoutMS=2500)
+        since = datetime.now(timezone.utc) - timedelta(hours=hours)
+        docs = client["fintrack"]["news"].find({"published_at": {"$gte": since}, "relevance": "Bitcoin-Specific"}, {"title": 1}).limit(300)
+        return [d.get("title", "") for d in docs]
+    except Exception:
+        return []
+    finally:
+        if client:
+            client.close()
+
+def log_filtered(rejected: list[dict]):
+    """Store skipped articles (title, link, reasons) for 3 days so admins can audit the filter."""
+    mongo_uri = os.getenv("MONGODB_URI")
+    if not mongo_uri or not rejected:
+        return
+    client = None
+    try:
+        client = MongoClient(mongo_uri, serverSelectionTimeoutMS=2500)
+        col = client["fintrack"]["filtered_news"]
+        col.create_index("filteredAt", expireAfterSeconds=3 * 24 * 3600)
+        for item in rejected:
+            col.update_one({"link": item["link"] or item["title"]}, {"$setOnInsert": item}, upsert=True)
+        client["fintrack"]["pipelinestats"].update_one(
+            {"_id": "cumulative_stats"}, {"$inc": {"articlesFiltered": len(rejected)}}, upsert=True)
+    except Exception as exc:
+        print(f"Filtered-news log notice: {type(exc).__name__}")
+    finally:
+        if client:
+            client.close()
 
 def get_admin_scraping_settings():
     """Load admin-managed feeds and filters; use existing behavior on first setup."""
@@ -91,6 +122,10 @@ def parse_published_date(published_str: str, now_utc: datetime) -> datetime:
     if not published_str:
         return now_utc
     try:
+        # feedparser's *_parsed fields are time.struct_time already normalised to UTC
+        if isinstance(published_str, time.struct_time):
+            dt = datetime(*published_str[:6], tzinfo=timezone.utc)
+            return dt if dt <= now_utc + timedelta(minutes=10) else now_utc
         if hasattr(published_str, 'timetuple'):
             dt = datetime.fromtimestamp(time.mktime(published_str.timetuple()), tz=timezone.utc)
             return dt
@@ -112,6 +147,7 @@ def fetch_rss_news():
     settings = get_admin_scraping_settings()
     watched_keywords = settings["keywords"]
 
+    candidates = []
     for source in settings["feeds"]:
         feed_url = source["url"]
         try:
@@ -120,7 +156,7 @@ def fetch_rss_news():
             for entry in feed.entries[:10]:
                 title = entry.get("title", "")
                 summary = entry.get("summary", "")
-                if not title.strip() or not is_relevant_story(title, summary):
+                if not title.strip():
                     continue
                 if watched_keywords and not any(word in f"{title} {summary}".lower() for word in watched_keywords):
                     continue
@@ -131,7 +167,7 @@ def fetch_rss_news():
                 if published_at < forty_eight_hours_ago:
                     continue
 
-                articles.append({
+                candidates.append({
                     "title": title,
                     "link": entry.get("link", ""),
                     "published": entry.get("published", ""),
@@ -142,6 +178,27 @@ def fetch_rss_news():
                 })
         except Exception as e:
             print(f"Error fetching {feed_url}: {e}")
+
+    # Relevance filter. Context = words repeated in the last 48 h of Bitcoin headlines (this batch + stored),
+    # so e.g. an "AI threat to encryption" story is kept while encryption fears are moving BTC.
+    btc_now = [a["title"] for a in candidates if news_relevance.BTC_RX.search(a["title"])] + recent_btc_titles()
+    context = news_relevance.context_terms(btc_now)
+    rejected = []
+    for art in candidates:
+        verdict = news_relevance.assess(art["title"], art["summary"], watched_keywords, context=context)
+        art["relevance_category"] = verdict["category"]
+        art["relevance_score"] = verdict["score"]
+        art["relevance_reasons"] = verdict["reasons"]
+        art["matched_past_event"] = verdict["matched_event"]
+        if verdict["keep"]:
+            articles.append(art)
+        else:
+            rejected.append({"title": art["title"], "link": art["link"], "source": art["source"],
+                             "published_at": art["published_at"], "category": verdict["category"],
+                             "score": verdict["score"], "reasons": verdict["reasons"], "filteredAt": now_utc})
+    print(f"Relevance filter: kept {len(articles)}, skipped {len(rejected)} spare articles"
+          + (f" | current context: {', '.join(sorted(context))}" if context else ""))
+    log_filtered(rejected)
     return articles
 
 def clean_html(html_content):
