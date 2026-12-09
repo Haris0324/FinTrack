@@ -46,7 +46,7 @@ export function explainBinanceError(err: unknown): { status: number; error: stri
         error:
           'Binance refused the request from this server location (HTTP ' +
           err.status +
-          '). Binance blocks some regions, including US data centres. Run the exchange API routes in a non-US region (see the trading guide) or set BINANCE_LIVE_API_BASE.',
+          '). Binance blocks some regions, including US data centres. FinTrack now runs its server functions in Frankfurt (vercel.json "regions": ["fra1"]); redeploy if this persists, or set BINANCE_LIVE_API_BASE / BINANCE_TESTNET_API_BASE to a reachable endpoint.',
       };
     }
     const known: Record<number, string> = {
