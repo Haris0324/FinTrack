@@ -10,7 +10,8 @@
     "build": "next build --webpack",
     "start": "next start",
     "lint": "eslint",
-    "seed:admin": "node scripts/seed-admin.js"
+    "seed:admin": "node scripts/seed-admin.js",
+    "test": "node --test \"tests/*.test.ts\""
   },
   "dependencies": {
     "@scure/btc-signer": "^2.4.1",

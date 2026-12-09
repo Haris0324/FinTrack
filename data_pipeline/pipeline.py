@@ -35,6 +35,7 @@ ID2LABEL = {0: "positive", 1: "negative", 2: "neutral"}
 LABEL2ID = {"positive": 0, "negative": 1, "neutral": 2}
 
 import btc_prices
+import scoring
 
 # A prediction is checked with the same neutral band its model was trained on:
 # XGBoost v3 labels moves within +-1 % in 3 h as NEUTRAL (revised_dataset/config.py); older engines used +-0.5 %.
@@ -111,6 +112,13 @@ def verify_pending_predictions(collection, limit: int = 200):
             (p0, source), (p3, _) = g0, g3
         ret = round((p3 - p0) / p0 * 100, 4)
         band = neutral_band_pct(doc.get("prediction_engine"))
+        thr = scoring.threshold_pct()
+        d_out, d_min = scoring.directional_outcome(doc.get("predicted_direction"), p0, bars, start_min, thr, band,
+                                                   window_complete=bool(bars))
+        if d_out is None and not bars:  # old article: page the window from the source
+            wb = btc_prices.bars_range(start_min, start_min + scoring.WINDOW_MINUTES)
+            d_out, d_min = scoring.directional_outcome(doc.get("predicted_direction"), p0, wb, start_min, thr, band,
+                                                       window_complete=len(wb) > 0)
         actual = "BULLISH" if ret > band else ("BEARISH" if ret < -band else "NEUTRAL")
         predicted = doc.get("predicted_direction")
         collection.update_one({"_id": doc["_id"]}, {"$set": {
@@ -123,6 +131,9 @@ def verify_pending_predictions(collection, limit: int = 200):
             "prediction_correct_3h": predicted == actual if predicted else None,
             "verification_band_pct": band,
             "verification_price_source": source,
+            "directional_outcome": d_out,
+            "directional_minutes": d_min,
+            "directional_threshold_pct": thr,
             "btc_3h_labelled": True,
             "prediction_verified": True,
             "verification_status": "VERIFIED",
@@ -130,7 +141,8 @@ def verify_pending_predictions(collection, limit: int = 200):
         }})
         try:
             import notifier
-            notifier.record_prediction_outcome(collection.database, doc, actual, ret)
+            notifier.record_prediction_outcome(collection.database, doc, actual, ret,
+                                               directional=(d_out, thr, d_min))
         except Exception:
             pass
         verified += 1
@@ -317,7 +329,9 @@ def prune_expired_news(collection):
                 # Protect articles published in the last 3 hours whose 3h verification is pending
                 {"published_at": {"$lt": three_hours_ago}},
                 {"scraped_at": {"$lt": three_hours_ago}},
-                {"createdAt": {"$lt": three_hours_ago}}
+                {"createdAt": {"$lt": three_hours_ago}},
+                # articles put back by restore_predictions.py stay until their restored_until time
+                {"$or": [{"restored_until": {"$exists": False}}, {"restored_until": {"$lt": now_utc}}]}
             ]
         }
         result = collection.delete_many(delete_query)

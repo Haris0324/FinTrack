@@ -651,7 +651,7 @@ def check_price_targets(db, price: float | None = None) -> dict:
 
 
 # ----------------------------------------------------------------------------- 5: weekly report + system updates
-def record_prediction_outcome(db, doc: dict, actual: str, ret: float):
+def record_prediction_outcome(db, doc: dict, actual: str, ret: float, directional=None):
     """Called by verify_pending_predictions so weekly accuracy survives the 24 h news purge."""
     try:
         db["prediction_outcomes"].update_one(
@@ -671,6 +671,8 @@ def record_prediction_outcome(db, doc: dict, actual: str, ret: float):
                 "correct": (doc.get("predicted_direction") == actual) if doc.get("predicted_direction") else None,
                 "publishedAt": _aware(doc.get("published_at")),
                 "verifiedAt": now_utc(),
+                **({"directionalOutcome": directional[0], "directionalThresholdPct": directional[1],
+                    "directionalMinutes": directional[2]} if directional and directional[0] else {}),
             }},
             upsert=True,
         )
