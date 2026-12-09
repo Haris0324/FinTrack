@@ -237,3 +237,20 @@ html { scroll-behavior: smooth; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
+
+/* unified FinTrack loader (components/ui/AppLoader.tsx) */
+.ft-loader-tile { animation: ftPulse 1.6s ease-in-out infinite; }
+.ft-loader-ring {
+  position: absolute;
+  inset: -6px;
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  border-top-color: var(--primary);
+  border-right-color: color-mix(in srgb, var(--primary) 40%, transparent);
+  animation: ftSpin 0.9s linear infinite;
+}
+@keyframes ftSpin { to { transform: rotate(360deg); } }
+@keyframes ftPulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(0.92); } }
+@media (prefers-reduced-motion: reduce) {
+  .ft-loader-tile, .ft-loader-ring, .fade-up { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; }
+}
