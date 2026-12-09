@@ -122,12 +122,11 @@ export default function TrackRecordPage() {
             ))}
           </section>
 
-          <section className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <section className="grid grid-cols-2 gap-3 md:grid-cols-3">
             {[
-              { label: "Live direction accuracy", value: fmtPct(data.accuracy), sub: `${data.scored.toLocaleString()} verified predictions` },
               { label: "Always-majority baseline", value: fmtPct(data.baselineAccuracy), sub: "accuracy of guessing the most common outcome" },
               { label: "Balanced accuracy", value: fmtPct(data.balancedAccuracy), sub: "average recall over the 3 directions" },
-              { label: "Bullish/Bearish hit rate", value: fmtPct(data.directionalHitRate), sub: `${data.directionalSignals} directional signals` },
+              { label: "Strict 3h Bull/Bear hit rate", value: fmtPct(data.directionalHitRate), sub: `${data.directionalSignals} bullish/bearish calls at the 3h mark` },
             ].map((s) => (
               <div key={s.label} className="rounded-xl border border-card-border bg-card p-4">
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">{s.label}</p>

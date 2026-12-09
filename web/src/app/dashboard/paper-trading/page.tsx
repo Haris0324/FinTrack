@@ -240,7 +240,7 @@ export default function PaperTradingPage() {
               <p className="text-xs text-muted">No open orders. Limit and stop orders appear here until they fill or you cancel them.</p>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
+                <table className="w-full min-w-[520px] whitespace-nowrap text-left text-xs">
                   <thead className="text-[10px] uppercase text-muted">
                     <tr><th className="py-1.5">Placed</th><th>Type</th><th>Side</th><th className="text-right">Price</th><th className="text-right">BTC</th><th className="text-right">Total</th><th /></tr>
                   </thead>
@@ -268,7 +268,7 @@ export default function PaperTradingPage() {
             <p className="text-xs text-muted">No trades yet. Try following the latest signal.</p>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+              <table className="w-full min-w-[520px] whitespace-nowrap text-left text-xs">
                 <thead className="text-[10px] uppercase text-muted">
                   <tr><th className="py-1.5">Time</th><th>Type</th><th>Side</th><th className="text-right">BTC</th><th className="text-right">Price</th><th className="text-right">Value</th><th className="text-right">P&L</th><th>Source</th></tr>
                 </thead>
