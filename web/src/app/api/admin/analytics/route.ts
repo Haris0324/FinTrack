@@ -5,6 +5,8 @@ import { authOptions } from '@/lib/auth-options';
 import { isCurrentAdmin } from '@/lib/admin-auth';
 import connectToDatabase from '@/lib/mongoose';
 import { loadOutcomes, summarizeOutcomes } from '@/lib/track-record';
+import { backfillDirectional, verifyDuePredictions } from '@/lib/prediction-verify';
+import { DIRECTIONAL_RULE_TEXT, directionalThresholdPct } from '@/lib/prediction-scoring';
 import { webPushConfigured } from '@/lib/web-push-server';
 import { whatsappChannelConfigured, whatsappProviderConfigured } from '@/lib/whatsapp-provider';
 
@@ -21,6 +23,8 @@ export async function GET(req: NextRequest) {
   const since = new Date(Date.now() - days * 86400000);
   const since7 = new Date(Date.now() - 7 * 86400000);
 
+  await verifyDuePredictions(db as any, { limit: 10, budgetMs: 6000 }).catch(() => null);
+  await backfillDirectional(db as any, { limit: 10, budgetMs: 4000 }).catch(() => null);
   const alerts = db.collection('alertnotifications');
   const [
     performance,
@@ -79,7 +83,7 @@ export async function GET(req: NextRequest) {
     {
       success: true,
       days,
-      performance,
+      performance: { ...performance, ruleText: DIRECTIONAL_RULE_TEXT(directionalThresholdPct()) },
       notifications: {
         byChannel: toMap(channelAgg),
         byDeliveryMode: toMap(modeAgg),

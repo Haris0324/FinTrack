@@ -11,6 +11,8 @@ const PaperTradeSchema = new mongoose.Schema(
     realizedPnlUsd: { type: Number, default: 0 },
     priceSource: { type: String, default: '' },
     followedSignal: { type: Boolean, default: false },
+    orderType: { type: String, enum: ['MARKET', 'LIMIT', 'STOP'], default: 'MARKET' },
+    orderId: { type: String, default: null },
     signal: { type: mongoose.Schema.Types.Mixed, default: null },
   },
   { timestamps: true }

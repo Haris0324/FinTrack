@@ -175,7 +175,7 @@ export async function GET() {
         whatsappProvider: getWhatsAppChannelInfo(config),
         whatsappWebhookUrl: config?.whatsappWebhookUrl || "",
         whatsappAutoBroadcast: config?.whatsappAutoBroadcast ?? true,
-        whatsappBroadcastLevel: config?.whatsappBroadcastLevel || "high",
+        whatsappBroadcastLevel: config?.whatsappBroadcastLevel || "all",
         batchDigestIntervalMins: typeof config?.batchDigestIntervalMins === "number" ? config.batchDigestIntervalMins : 60,
         priceAlertThresholdPct: typeof config?.priceAlertThresholdPct === "number" ? config.priceAlertThresholdPct : 3,
       },

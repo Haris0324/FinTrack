@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import toast from "react-hot-toast";
 import { BellRing, Crosshair, ExternalLink, Loader2, Plus, Tag, Trash2, X } from "lucide-react";
+import AppLoader from "@/components/ui/AppLoader";
 
 type Target = {
   _id: string;
@@ -107,7 +108,7 @@ export default function WatchlistPage() {
   const triggered = targets.filter((t) => t.status === "triggered");
 
   if (loading) {
-    return <div className="flex items-center justify-center py-24 text-muted"><Loader2 className="mr-2 h-5 w-5 animate-spin" /> Loading…</div>;
+    return <AppLoader label="Loading…" />;
   }
 
   return (

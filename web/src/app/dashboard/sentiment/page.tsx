@@ -5,6 +5,7 @@ import DashboardLayout from "@/components/layout/DashboardLayout";
 import { Database, Activity, Brain, Zap, Target, PieChart as PieChartIcon, Loader2, Info } from "lucide-react";
 import { PieChart, Pie, Cell, Radar, RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import { useTheme } from "@/components/providers/ThemeProvider";
+import AppLoader from "@/components/ui/AppLoader";
 
 export default function SentimentAnalysis() {
   const { isDark } = useTheme();
@@ -192,7 +193,7 @@ export default function SentimentAnalysis() {
 
             {loading ? (
               <div className="flex-1 flex items-center justify-center">
-                <Loader2 className="w-8 h-8 text-primary animate-spin" />
+                <AppLoader inline size="lg" label="Loading" />
               </div>
             ) : totalSentiment === 0 ? (
               <div className="flex-1 flex items-center justify-center text-xs text-muted">No sentiment data available</div>
@@ -363,7 +364,7 @@ export default function SentimentAnalysis() {
             <div className="flex-1 w-full h-full pb-6">
               {loading ? (
                 <div className="h-full flex items-center justify-center">
-                  <Loader2 className="w-8 h-8 text-primary animate-spin" />
+                  <AppLoader inline size="lg" label="Loading" />
                 </div>
               ) : topicSentimentData.length === 0 ? (
                 <div className="h-full flex items-center justify-center text-xs text-muted">No categorised articles yet. Topic scores appear after the pipeline analyses news.</div>
@@ -491,7 +492,7 @@ export default function SentimentAnalysis() {
             {isMounted && (
               loading ? (
                 <div className="h-full flex items-center justify-center">
-                  <Loader2 className="w-8 h-8 text-primary animate-spin" />
+                  <AppLoader inline size="lg" label="Loading" />
                 </div>
               ) : sourceSentimentData.length === 0 ? (
                 <div className="h-full flex items-center justify-center text-muted text-xs">

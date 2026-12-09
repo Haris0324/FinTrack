@@ -51,32 +51,83 @@ export async function GET() {
       ? `${String(start).slice(0, 10)} → ${endDate ? String(endDate).slice(0, 10) : 'now'}`
       : null;
 
-    const similarEvents = newsWithSimilarity.slice(0, 8).map((item: any) => {
-      const pubDate = new Date(item.published_at || item.scraped_at || item.createdAt || Date.now());
-      const sim = pctNum(item.historical_pattern_similarity);
-      const probs = Object.values(item.direction_probabilities || {}).filter((v): v is number => typeof v === 'number');
-      const conf = probs.length ? Math.max(...probs) : typeof item.score === 'number' ? item.score : null;
-      const rel = String(item.relevance || '').toLowerCase();
-      const category = rel.includes('bitcoin') ? 'Bitcoin' : rel.includes('global') || rel.includes('macro') ? 'Macro Economics' : rel.includes('crypto') ? 'Crypto Market' : 'Market Event';
-      return {
-        _id: item._id.toString(),
-        date: pubDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-        // real nearest past headline (relevance filter); older articles only have the model's confidence
-        match: item.matched_past_event
-          ? `${Math.round(item.matched_past_event.similarity * 100)}% similar to a past event`
-          : sim !== null ? `${sim.toFixed(1)}% model confidence` : 'n/a',
-        similarityNum: item.matched_past_event ? Math.round(item.matched_past_event.similarity * 100) : sim ?? 0,
-        pastEvent: item.matched_past_event || null,
-        title: item.title,
-        impact: item.estimated_price_change_pct || '—',
-        direction: item.predicted_direction || 'NEUTRAL',
-        confidence: conf !== null ? `${Math.round(conf <= 1 ? conf * 100 : conf)}%` : '—',
-        source: item.source || 'Unknown source',
-        sentiment: item.sentiment || 'NEUTRAL',
-        category,
-        link: item.link,
-      };
-    });
+    // Past week of analysed news. The news feed only keeps ~48 hours, so older days come from the
+    // permanent track-record rows (prediction_outcomes), which also carry the real 3-hour result.
+    const weekAgo = new Date(Date.now() - 7 * 86400000);
+    const outcomes = (await mongoose.connection.db
+      .collection('prediction_outcomes')
+      .find({ publishedAt: { $gte: weekAgo } })
+      .sort({ publishedAt: -1 })
+      .limit(400)
+      .toArray()) as any[];
+    const outcomeById = new Map(outcomes.map((o) => [String(o.articleId), o]));
+
+    const categoryOf = (item: any) => {
+      const rel = String(item.relevance || item.relevance_category || '').toLowerCase();
+      return rel.includes('bitcoin') ? 'Bitcoin' : rel.includes('global') || rel.includes('macro') ? 'Macro Economics' : rel.includes('crypto') ? 'Crypto Market' : 'Market Event';
+    };
+    const fmtDate = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+
+    const fromNews = newsWithSimilarity
+      .filter((item: any) => new Date(item.published_at || item.scraped_at || item.createdAt || 0) >= weekAgo)
+      .map((item: any) => {
+        const pubDate = new Date(item.published_at || item.scraped_at || item.createdAt || Date.now());
+        const sim = pctNum(item.historical_pattern_similarity);
+        const probs = Object.values(item.direction_probabilities || {}).filter((v): v is number => typeof v === 'number');
+        const conf = probs.length ? Math.max(...probs) : typeof item.score === 'number' ? item.score : null;
+        const o = outcomeById.get(item._id.toString());
+        return {
+          _id: item._id.toString(),
+          publishedAt: pubDate.toISOString(),
+          date: fmtDate(pubDate),
+          // real nearest past headline (relevance filter); older articles only have the model's confidence
+          match: item.matched_past_event
+            ? `${Math.round(item.matched_past_event.similarity * 100)}% similar to a past event`
+            : sim !== null ? `${sim.toFixed(1)}% model confidence` : 'n/a',
+          similarityNum: item.matched_past_event ? Math.round(item.matched_past_event.similarity * 100) : sim ?? 0,
+          pastEvent: item.matched_past_event || null,
+          title: item.title,
+          impact: item.estimated_price_change_pct || '—',
+          direction: item.predicted_direction || 'NEUTRAL',
+          confidence: conf !== null ? `${Math.round(conf <= 1 ? conf * 100 : conf)}%` : '—',
+          source: item.source || 'Unknown source',
+          sentiment: item.sentiment || 'NEUTRAL',
+          category: categoryOf(item),
+          link: item.link,
+          actual: item.actual_direction_3h || o?.actual || null,
+          actualReturn3hPct: typeof item.actual_return_3h_pct === 'number' ? item.actual_return_3h_pct : typeof o?.return3hPct === 'number' ? o.return3hPct : null,
+          directionalOutcome: item.directional_outcome || o?.directionalOutcome || null,
+        };
+      });
+    const seen = new Set(fromNews.map((e) => e._id));
+    const fromOutcomes = outcomes
+      .filter((o) => !seen.has(String(o.articleId)))
+      .map((o) => {
+        const pubDate = new Date(o.publishedAt);
+        return {
+          _id: String(o.articleId),
+          publishedAt: pubDate.toISOString(),
+          date: fmtDate(pubDate),
+          match: o.matchedPastEvent ? `${Math.round(o.matchedPastEvent.similarity * 100)}% similar to a past event` : typeof o.confidence === 'number' ? `${o.confidence}% model confidence` : 'n/a',
+          similarityNum: o.matchedPastEvent ? Math.round(o.matchedPastEvent.similarity * 100) : typeof o.confidence === 'number' ? o.confidence : 0,
+          pastEvent: o.matchedPastEvent || null,
+          title: o.title,
+          impact: o.estimatedChangePct || '—',
+          direction: o.predicted || 'NEUTRAL',
+          confidence: typeof o.confidence === 'number' ? `${o.confidence}%` : '—',
+          source: o.source || 'Unknown source',
+          sentiment: o.sentiment || 'NEUTRAL',
+          category: categoryOf(o),
+          link: o.link || null,
+          actual: o.actual || null,
+          actualReturn3hPct: typeof o.return3hPct === 'number' ? o.return3hPct : null,
+          directionalOutcome: o.directionalOutcome || null,
+        };
+      });
+    const similarEvents = [...fromNews, ...fromOutcomes]
+      .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt))
+      .slice(0, 250);
+    const daysCovered = [...new Set(similarEvents.map((e) => e.publishedAt.slice(0, 10)))];
 
     return NextResponse.json(
       {
@@ -88,6 +139,7 @@ export async function GET() {
         },
         historicalEvents,
         similarEvents,
+        daysCovered,
       },
       { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate' } }
     );

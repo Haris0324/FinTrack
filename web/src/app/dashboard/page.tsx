@@ -257,6 +257,36 @@ export default function Dashboard() {
     const direction = String(item.predicted_direction || 'NEUTRAL').toUpperCase();
     const fmt = (n: number) => `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
+    // Directional rule (shown in the UI): Correct as soon as BTC moves the threshold in the predicted direction
+    // within 3 h, Missed if it moves that much the other way first, Flat if neither. Computed only from real prices.
+    const strictNote = item.prediction_verified && item.actual_direction_3h && typeof item.actual_return_3h_pct === 'number'
+      ? ` Strict 3-hour check: BTC ${Number(item.actual_return_3h_pct) >= 0 ? '+' : ''}${Number(item.actual_return_3h_pct).toFixed(2)}% at the 3-hour mark (${item.actual_direction_3h}, ±${typeof item.verification_band_pct === 'number' ? item.verification_band_pct : 0.5}% neutral band) - ${item.prediction_correct_3h ? 'matches' : 'does not match'} the prediction.`
+      : '';
+    if (item.directional_outcome) {
+      const thr = typeof item.directional_threshold_pct === 'number' ? item.directional_threshold_pct : 0.3;
+      const mins = typeof item.directional_minutes === 'number' ? item.directional_minutes : null;
+      const initialPrice = Number(item.price_at_news_verified || item.price_at_news) || 0;
+      const outcome = String(item.directional_outcome);
+      const ruleLine = direction === 'NEUTRAL'
+        ? `Neutral call: correct only if BTC stays inside ±${typeof item.verification_band_pct === 'number' ? item.verification_band_pct : 1}% for 3 hours.`
+        : `Directional rule: correct once BTC moves ${thr}% ${direction === 'BULLISH' ? 'up' : 'down'} within 3 hours, missed if it moves ${thr}% the other way first.`;
+      const what = outcome === 'HIT'
+        ? `Correct${mins !== null && mins < 180 ? ` after ${mins} min` : ''}.`
+        : outcome === 'MISS'
+        ? `Missed${mins !== null ? ` (decided after ${mins} min)` : ''}.`
+        : `Flat: BTC did not move ${thr}% either way within 3 hours, so this is not counted as a hit.`;
+      return {
+        status: outcome === 'HIT' ? 'Verified' : outcome === 'MISS' ? 'Unverified' : 'Flat',
+        isVerified: outcome === 'HIT',
+        ageMinutes,
+        initialPrice,
+        currentPrice: Number(item.btc_price_3h_after) || btcPrice || 0,
+        actualPct: typeof item.actual_return_3h_pct === 'number' ? Number(item.actual_return_3h_pct) : 0,
+        priceLabel: item.btc_price_3h_after ? 'BTC 3h after news' : 'Live BTC price',
+        explanation: `${what} ${ruleLine}${strictNote}${item.restored_from ? ' (Restored to the feed from the stored FinTrack record of this prediction after the 48-hour clean-up.)' : ''}`,
+      };
+    }
+
     if (item.prediction_verified && item.actual_direction_3h && typeof item.actual_return_3h_pct === 'number') {
       const initialPrice = Number(item.price_at_news_verified || item.price_at_news) || 0;
       const currentPrice = Number(item.btc_price_3h_after) || 0;
@@ -487,9 +517,13 @@ export default function Dashboard() {
                             <XCircle className="w-3 h-3 text-rose-400" /> Missed
                           </span>
                         ) : (
+                          evalRes.status === 'Flat' ? (
+                          <span className="text-[10px] font-bold text-muted flex items-center justify-center gap-0.5 mt-0.5">Flat</span>
+                          ) : (
                           <span className="text-[10px] font-bold text-amber-400 flex items-center justify-center gap-1 mt-0.5">
                             <span className="live-dot w-1.5 h-1.5 rounded-full bg-amber-400" /> {evalRes.ageMinutes < 180 ? `${Math.ceil((180 - evalRes.ageMinutes) / 60)}h left` : 'Checking'}
                           </span>
+                          )
                         )}
                         <span className="text-[9px] text-muted block underline decoration-dashed">3h Target</span>
                       </div>
@@ -555,7 +589,7 @@ export default function Dashboard() {
                   <div className="flex justify-between items-center text-xs">
                     <span className="text-muted">Verification Result:</span>
                     <span className={`font-bold ${selectedPrediction.evalRes.status === 'Verified' ? 'text-emerald-400' : (selectedPrediction.evalRes.status === 'Unverified' ? 'text-rose-400' : 'text-amber-400')}`}>
-                      {selectedPrediction.evalRes.status === 'Verified' ? 'Correct' : selectedPrediction.evalRes.status === 'Unverified' ? 'Missed' : 'Pending'}
+                      {selectedPrediction.evalRes.status === 'Verified' ? 'Correct' : selectedPrediction.evalRes.status === 'Unverified' ? 'Missed' : selectedPrediction.evalRes.status === 'Flat' ? 'Flat (no clear move)' : 'Pending'}
                     </span>
                   </div>
                 </div>
@@ -669,8 +703,8 @@ export default function Dashboard() {
                                 <XCircle className="w-3.5 h-3.5" /> Missed
                               </span>
                             ) : (
-                              <span className="text-[10px] font-bold text-amber-400 block">
-                                Pending
+                              <span className={`text-[10px] font-bold block ${evalRes.status === 'Flat' ? 'text-muted' : 'text-amber-400'}`}>
+                                {evalRes.status === 'Flat' ? 'Flat' : 'Pending'}
                               </span>
                             )}
                           </div>

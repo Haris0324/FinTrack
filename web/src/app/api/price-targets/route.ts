@@ -5,6 +5,8 @@ import PriceTarget from '@/models/PriceTarget';
 import AlertNotification from '@/models/AlertNotification';
 import { getLiveBtcPrice } from '@/lib/btc-price';
 import { sessionUserId, unauthorized } from '@/lib/user-session';
+import User from '@/models/User';
+import { canEmailUser, sendPersonalAlertEmail } from '@/lib/email';
 
 export const dynamic = 'force-dynamic';
 const MAX_ACTIVE = 10;
@@ -21,7 +23,7 @@ async function evaluate(userId: string, price: number) {
     );
     if (res.modifiedCount !== 1) continue;
     const key = `target:${t._id}`;
-    await AlertNotification.updateOne(
+    const ins = await AlertNotification.updateOne(
       { userId, articleId: key },
       {
         $setOnInsert: {
@@ -44,6 +46,21 @@ async function evaluate(userId: string, price: number) {
       },
       { upsert: true }
     );
+    // e-mail the signed-in owner of the target (once, when the alert is first created)
+    if (ins.upsertedCount === 1) {
+      const user = await User.findById(userId).select('email isVerified notificationPreferences.channels').lean();
+      if (canEmailUser(user, 'priceAlerts')) {
+        const appUrl = process.env.APP_URL || process.env.NEXTAUTH_URL || '';
+        await sendPersonalAlertEmail(
+          (user as any).email,
+          `FinTrack: BTC price target hit (${t.direction} $${Math.round(t.targetPrice).toLocaleString()})`,
+          [`BTC is now $${Math.round(price).toLocaleString()}, ${t.direction} your target of $${Math.round(t.targetPrice).toLocaleString()}.`, ...(t.note ? [`Your note: ${t.note}`] : [])],
+          appUrl ? `${appUrl}/dashboard/watchlist` : undefined
+        )
+          .then(() => AlertNotification.updateOne({ userId, articleId: key }, { $addToSet: { channelsDispatched: 'email' } }))
+          .catch((e) => console.error('price target e-mail', e?.message));
+      }
+    }
   }
 }
 

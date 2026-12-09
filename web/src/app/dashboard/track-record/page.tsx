@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { CheckCircle2, Info, Loader2, Target, XCircle } from "lucide-react";
 import { useTheme } from "@/components/providers/ThemeProvider";
+import AppLoader from "@/components/ui/AppLoader";
 
 type Summary = {
   days: number;
@@ -19,7 +20,13 @@ type Summary = {
   directionalSignals: number;
   directionalHitRate: number | null;
   avgSignalReturn3hPct: number | null;
-  recent: Array<{ title: string; source: string; predicted: string | null; actual: string; return3hPct: number; correct: boolean | null; confidence: number | null; verifiedAt: string | null }>;
+  recent: Array<{ title: string; source: string; predicted: string | null; actual: string; return3hPct: number; correct: boolean | null; confidence: number | null; verifiedAt: string | null; publishedAt: string | null; directionalOutcome: "HIT" | "MISS" | "FLAT" | null; directionalMinutes: number | null }>;
+  directionalRule: { rated: number; thresholdPct: number | null; calls: number; hits: number; misses: number; flat: number; hitRateDecided: number | null; hitRateAllCalls: number | null; neutralCalls: number; neutralHitRate: number | null; overallHitRate: number | null };
+  ruleText: string;
+  minConfidence: number;
+  coverage: { minConfidence: number; kept: number; total: number; coveragePct: number | null };
+  firstPublishedAt: string | null;
+  lastPublishedAt: string | null;
   offlineModel: { version: string | null; directionAccuracy: number | null; directionBaseline?: number | null; balancedAccuracy?: number | null; impactAccuracy: number | null; trainSamples: number | null } | null;
 };
 
@@ -29,6 +36,7 @@ const fmtPct = (v: number | null | undefined) => (v === null || v === undefined 
 export default function TrackRecordPage() {
   const { isDark } = useTheme();
   const [days, setDays] = useState(30);
+  const [minConf, setMinConf] = useState(0);
   const [data, setData] = useState<Summary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -36,7 +44,7 @@ export default function TrackRecordPage() {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    fetch(`/api/track-record?days=${days}`, { cache: "no-store" })
+    fetch(`/api/track-record?days=${days}&minConfidence=${minConf}`, { cache: "no-store" })
       .then(async (r) => {
         const d = await r.json();
         if (cancelled) return;
@@ -51,7 +59,7 @@ export default function TrackRecordPage() {
     return () => {
       cancelled = true;
     };
-  }, [days]);
+  }, [days, minConf]);
 
   const axis = isDark ? "#94a3b8" : "#64748b";
   const grid = isDark ? "rgba(148,163,184,0.12)" : "rgba(100,116,139,0.15)";
@@ -67,27 +75,58 @@ export default function TrackRecordPage() {
             Every FinTrack prediction is checked against the real BTC price 3 hours after the news. These are live, verified results — not training scores.
           </p>
         </div>
-        <div className="inline-flex rounded-lg border border-card-border p-0.5 text-xs font-semibold">
-          {[7, 30, 90].map((d) => (
-            <button key={d} type="button" onClick={() => setDays(d)} className={`rounded-md px-3 py-1.5 ${days === d ? "bg-primary text-white" : "text-muted hover:text-foreground"}`}>
-              {d} days
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-lg border border-card-border p-0.5 text-xs font-semibold" role="group" aria-label="Period">
+            {[7, 30, 90].map((d) => (
+              <button key={d} type="button" onClick={() => setDays(d)} aria-pressed={days === d} className={`rounded-md px-3 py-1.5 transition-colors ${days === d ? "bg-primary text-white" : "text-muted hover:text-foreground"}`}>
+                {d} days
+              </button>
+            ))}
+          </div>
+          <label className="inline-flex items-center gap-1.5 rounded-lg border border-card-border px-2 py-1 text-xs text-muted">
+            Min. confidence
+            <select value={minConf} onChange={(e) => setMinConf(Number(e.target.value))} className="bg-transparent font-semibold text-foreground outline-none">
+              {[0, 50, 60, 70].map((v) => <option key={v} value={v} className="bg-card">{v ? `≥ ${v}%` : "All calls"}</option>)}
+            </select>
+          </label>
         </div>
       </header>
 
       {loading && !data ? (
-        <div className="flex items-center justify-center py-20 text-muted"><Loader2 className="mr-2 h-5 w-5 animate-spin" /> Loading verified predictions…</div>
+        <AppLoader label="Loading verified predictions…" />
       ) : error ? (
         <p className="rounded-xl border border-danger/30 bg-danger/5 p-4 text-sm text-danger">{error}</p>
       ) : data ? (
         <>
+          <div className={`space-y-1 rounded-xl border border-primary/20 bg-primary/5 p-4 text-xs text-muted transition-opacity ${loading ? "opacity-60" : ""}`}>
+            <p className="flex items-start gap-2"><Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" /><span><strong className="text-foreground">How predictions are scored.</strong> {data.ruleText} The strict 3-hour accuracy (price exactly 3 hours later, ±1% neutral band) is shown next to it.</span></p>
+            <p className="pl-6">
+              Showing predictions published in the last {data.days} days
+              {data.firstPublishedAt ? ` (records available from ${new Date(data.firstPublishedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })} to ${new Date(data.lastPublishedAt || data.firstPublishedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}, so longer periods can include the same rows)` : ""}.
+              {data.minConfidence > 0 && data.coverage ? ` Confidence filter ≥ ${data.minConfidence}%: the model abstains on the rest, keeping ${data.coverage.kept} of ${data.coverage.total} calls (${fmtPct(data.coverage.coveragePct)} coverage).` : ""}
+            </p>
+          </div>
+
           <section className="grid grid-cols-2 gap-3 md:grid-cols-4">
             {[
-              { label: "Live direction accuracy", value: fmtPct(data.accuracy), sub: `${data.scored.toLocaleString()} verified predictions` },
+              { label: "Directional hit rate", value: fmtPct(data.directionalRule?.hitRateDecided), sub: `${data.directionalRule?.hits ?? 0} hits · ${data.directionalRule?.misses ?? 0} misses · ${data.directionalRule?.flat ?? 0} flat (${data.directionalRule?.thresholdPct ?? 0.3}% rule)` },
+              { label: "Hits over all Bull/Bear calls", value: fmtPct(data.directionalRule?.hitRateAllCalls), sub: `flat calls counted as not-hit · ${data.directionalRule?.calls ?? 0} calls` },
+              { label: "Neutral calls held", value: fmtPct(data.directionalRule?.neutralHitRate), sub: `${data.directionalRule?.neutralCalls ?? 0} neutral calls stayed in band 3h` },
+              { label: "Strict 3h accuracy", value: fmtPct(data.accuracy), sub: `${data.scored.toLocaleString()} verified · baseline ${fmtPct(data.baselineAccuracy)}` },
+            ].map((s) => (
+              <div key={s.label} className="fade-up rounded-xl border border-card-border bg-card p-4 transition-transform hover:-translate-y-0.5">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">{s.label}</p>
+                <p className="mt-1 text-2xl font-bold text-foreground">{s.value}</p>
+                <p className="mt-1 text-[11px] text-muted">{s.sub}</p>
+              </div>
+            ))}
+          </section>
+
+          <section className="grid grid-cols-2 gap-3 md:grid-cols-3">
+            {[
               { label: "Always-majority baseline", value: fmtPct(data.baselineAccuracy), sub: "accuracy of guessing the most common outcome" },
               { label: "Balanced accuracy", value: fmtPct(data.balancedAccuracy), sub: "average recall over the 3 directions" },
-              { label: "Bullish/Bearish hit rate", value: fmtPct(data.directionalHitRate), sub: `${data.directionalSignals} directional signals` },
+              { label: "Strict 3h Bull/Bear hit rate", value: fmtPct(data.directionalHitRate), sub: `${data.directionalSignals} bullish/bearish calls at the 3h mark` },
             ].map((s) => (
               <div key={s.label} className="rounded-xl border border-card-border bg-card p-4">
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">{s.label}</p>
@@ -211,11 +250,14 @@ export default function TrackRecordPage() {
                     <span className="flex flex-wrap items-center gap-3 text-muted">
                       <span>Predicted <strong className="text-foreground">{r.predicted || "—"}</strong></span>
                       <span>Actual <strong className="text-foreground">{r.actual}</strong> ({r.return3hPct >= 0 ? "+" : ""}{r.return3hPct.toFixed(2)}%)</span>
-                      {r.correct === true ? (
-                        <span className="inline-flex items-center gap-1 font-semibold text-success"><CheckCircle2 className="h-3.5 w-3.5" /> Correct</span>
-                      ) : r.correct === false ? (
-                        <span className="inline-flex items-center gap-1 font-semibold text-danger"><XCircle className="h-3.5 w-3.5" /> Wrong</span>
+                      {r.directionalOutcome === "HIT" ? (
+                        <span className="inline-flex items-center gap-1 font-semibold text-success"><CheckCircle2 className="h-3.5 w-3.5" /> Hit{r.directionalMinutes !== null && r.directionalMinutes < 180 ? ` in ${r.directionalMinutes}m` : ""}</span>
+                      ) : r.directionalOutcome === "MISS" ? (
+                        <span className="inline-flex items-center gap-1 font-semibold text-danger"><XCircle className="h-3.5 w-3.5" /> Miss</span>
+                      ) : r.directionalOutcome === "FLAT" ? (
+                        <span className="font-semibold text-muted">Flat</span>
                       ) : null}
+                      <span title="Strict 3-hour rule">3h: {r.correct === true ? "✓" : r.correct === false ? "✗" : "—"}</span>
                     </span>
                   </div>
                 ))}

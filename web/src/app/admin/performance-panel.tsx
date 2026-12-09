@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Download, Loader2, RefreshCw } from "lucide-react";
 import { useTheme } from "@/components/providers/ThemeProvider";
+import AppLoader from "@/components/ui/AppLoader";
 
 const card = "rounded-xl border border-card-border bg-card";
 const DIRS = ["BULLISH", "NEUTRAL", "BEARISH"] as const;
@@ -26,6 +27,10 @@ type Analytics = {
     directionalHitRate: number | null;
     directionalSignals: number;
     avgSignalReturn3hPct: number | null;
+    ruleText?: string;
+    firstPublishedAt?: string | null;
+    lastPublishedAt?: string | null;
+    directionalRule?: { hits: number; misses: number; flat: number; calls: number; thresholdPct: number | null; hitRateDecided: number | null; hitRateAllCalls: number | null };
   };
 };
 
@@ -97,20 +102,27 @@ export default function AdminPerformancePanel() {
       </div>
 
       {loading && !data ? (
-        <div className="flex items-center justify-center py-16 text-muted"><Loader2 className="mr-2 h-5 w-5 animate-spin" /> Loading…</div>
+        <AppLoader label="Loading…" />
       ) : error ? (
         <p className="rounded-lg border border-danger/30 bg-danger/5 p-3 text-xs text-danger">{error}</p>
       ) : p ? (
         <>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+          {p.ruleText && (
+            <p className={`${card} p-3 text-xs text-muted`}>
+              <strong className="text-foreground">Scoring.</strong> {p.ruleText} Period: predictions published in the last {data?.days} days
+              {p.firstPublishedAt ? ` (records available ${new Date(p.firstPublishedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })} – ${new Date(p.lastPublishedAt || p.firstPublishedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })})` : ""}.
+            </p>
+          )}
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
             {[
+              ["Directional-rule hit rate", fmt(p.directionalRule?.hitRateDecided), `${p.directionalRule?.hits ?? 0} hit · ${p.directionalRule?.misses ?? 0} miss · ${p.directionalRule?.flat ?? 0} flat (${p.directionalRule?.thresholdPct ?? 0.3}%)`],
               ["Verified predictions", p.scored.toLocaleString(), `${p.verified.toLocaleString()} outcomes stored`],
-              ["Live accuracy", fmt(p.accuracy), "3-class direction"],
+              ["Strict 3h accuracy", fmt(p.accuracy), "3-class direction at the 3h mark"],
               ["Majority baseline", fmt(p.baselineAccuracy), "always predict the commonest class"],
               ["Balanced accuracy", fmt(p.balancedAccuracy), "mean per-class recall"],
-              ["Directional hit rate", fmt(p.directionalHitRate), `${p.directionalSignals} bullish/bearish calls · avg ${p.avgSignalReturn3hPct ?? "—"}% 3h`],
+              ["Strict 3h Bull/Bear hit rate", fmt(p.directionalHitRate), `${p.directionalSignals} bullish/bearish calls · avg ${p.avgSignalReturn3hPct ?? "—"}% 3h`],
             ].map(([label, value, sub]) => (
-              <div key={label} className={`${card} p-4`}>
+              <div key={label} className={`${card} fade-up p-4 transition-transform hover:-translate-y-0.5`}>
                 <p className="text-[10px] font-bold uppercase tracking-wide text-muted">{label}</p>
                 <p className="mt-1 text-xl font-bold text-foreground">{value}</p>
                 <p className="mt-1 text-[10px] text-muted">{sub}</p>

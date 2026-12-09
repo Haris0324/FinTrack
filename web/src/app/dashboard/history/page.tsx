@@ -5,6 +5,7 @@ import DashboardLayout from "@/components/layout/DashboardLayout";
 import { Clock, Calendar, TrendingUp, Search, Activity, ChevronRight, Loader2, ExternalLink } from "lucide-react";
 import { LineChart, Line, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from 'recharts';
 import { useTheme } from "@/components/providers/ThemeProvider";
+import AppLoader from "@/components/ui/AppLoader";
 
 interface TimelinePoint {
   day: string;
@@ -37,6 +38,10 @@ interface SimilarCurrentEventItem {
   category: string;
   link?: string;
   pastEvent?: { title: string; date: string; btc_move_3h_pct: number; similarity: number } | null;
+  publishedAt?: string;
+  actual?: string | null;
+  actualReturn3hPct?: number | null;
+  directionalOutcome?: "HIT" | "MISS" | "FLAT" | null;
 }
 
 interface HistoryData {
@@ -48,6 +53,7 @@ interface HistoryData {
   };
   historicalEvents: HistoricalEventItem[];
   similarEvents: SimilarCurrentEventItem[];
+  daysCovered?: string[];
 }
 
 export default function HistoricalPatterns() {
@@ -56,6 +62,7 @@ export default function HistoricalPatterns() {
   const [loading, setLoading] = useState(true);
   const [activeIndex, setActiveIndex] = useState(0);
   const [timelineMode, setTimelineMode] = useState<'price' | 'pct'>('price');
+  const [dayFilter, setDayFilter] = useState<string>('all');
 
   useEffect(() => {
     const fetchHistoryData = async () => {
@@ -100,7 +107,8 @@ export default function HistoricalPatterns() {
   const minPct = pctValues.length ? Math.floor(Math.min(...pctValues) - 2) : -10;
   const maxPct = pctValues.length ? Math.ceil(Math.max(...pctValues) + 2) : 10;
 
-  const similarEventsList = data?.similarEvents || [];
+  const allSimilar = data?.similarEvents || [];
+  const similarEventsList = dayFilter === 'all' ? allSimilar : allSimilar.filter((e) => (e.publishedAt || '').slice(0, 10) === dayFilter);
 
   return (
     <DashboardLayout>
@@ -392,7 +400,7 @@ export default function HistoricalPatterns() {
               </div>
             ) : (
               <div className="p-12 rounded-xl bg-card border border-card-border flex items-center justify-center">
-                <Loader2 className="w-8 h-8 text-primary animate-spin" />
+                <AppLoader inline size="lg" label="Loading" />
               </div>
             )}
           </div>
@@ -403,20 +411,30 @@ export default function HistoricalPatterns() {
           <div className="flex items-center justify-between mb-5">
             <div className="flex items-center gap-2">
               <Search className="w-4 h-4 text-orange-500" />
-              <h3 className="text-base font-bold text-foreground">Similar Current Events</h3>
+              <h3 className="text-base font-bold text-foreground">Analysed Events · Past 7 Days</h3>
             </div>
-            <span className="text-[10px] text-muted">Matched via NLP semantic embeddings & XGBoost feature vectors</span>
+            <span className="text-[10px] text-muted">Each headline with its prediction, closest past event and the real 3-hour result</span>
           </div>
+          {(data?.daysCovered?.length ?? 0) > 0 && (
+            <div className="mb-4 flex flex-wrap gap-1.5" role="group" aria-label="Filter by day">
+              {['all', ...(data?.daysCovered || [])].map((d) => (
+                <button key={d} type="button" onClick={() => setDayFilter(d)} aria-pressed={dayFilter === d}
+                  className={`rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors ${dayFilter === d ? 'border-primary bg-primary text-white' : 'border-card-border text-muted hover:text-foreground'}`}>
+                  {d === 'all' ? `All (${allSimilar.length})` : new Date(`${d}T00:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })}
+                </button>
+              ))}
+            </div>
+          )}
           
           <div className="space-y-2.5">
             {loading ? (
               <div className="py-12 flex flex-col items-center justify-center gap-2 text-muted">
-                <Loader2 className="w-6 h-6 animate-spin text-primary" />
+                <AppLoader inline label="Loading" />
                 <p className="text-xs">Loading matching live news events...</p>
               </div>
             ) : similarEventsList.length === 0 ? (
               <div className="py-8 text-center text-xs text-muted">
-                No active events matching historical patterns currently.
+                No analysed events in this period yet.
               </div>
             ) : (
               similarEventsList.map((event) => (
@@ -453,6 +471,16 @@ export default function HistoricalPatterns() {
                       <div className="flex items-center gap-1.5">
                         <span className="text-[10px] text-muted">Model Confidence: <strong className="text-foreground">{event.confidence}</strong></span>
                       </div>
+                      {typeof event.actualReturn3hPct === 'number' && (
+                        <span className="text-[10px] text-muted">
+                          Actual 3h: <strong className={event.actualReturn3hPct >= 0 ? 'text-success' : 'text-danger'}>{event.actualReturn3hPct >= 0 ? '+' : ''}{event.actualReturn3hPct.toFixed(2)}%</strong>
+                          {event.directionalOutcome && (
+                            <span className={`ml-1.5 font-bold ${event.directionalOutcome === 'HIT' ? 'text-success' : event.directionalOutcome === 'MISS' ? 'text-danger' : 'text-muted'}`}>
+                              {event.directionalOutcome === 'HIT' ? 'Hit' : event.directionalOutcome === 'MISS' ? 'Miss' : 'Flat'}
+                            </span>
+                          )}
+                        </span>
+                      )}
                     </div>
                     {event.pastEvent && (
                       <p className="text-[10px] text-muted pt-1 line-clamp-2">

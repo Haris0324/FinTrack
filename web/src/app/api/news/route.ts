@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import connectToDatabase from '@/lib/mongoose';
 import mongoose from 'mongoose';
+import { verifyDuePredictions } from '@/lib/prediction-verify';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -27,6 +28,8 @@ export async function GET(request: Request) {
       throw new Error("Database connection not established");
     }
 
+    // settle predictions whose result is due (directional threshold touched, or 3 h passed) before listing
+    await verifyDuePredictions(mongoose.connection.db as any, { limit: 8, budgetMs: 4000 }).catch(() => null);
     const collection = mongoose.connection.db.collection('news');
     
     // 24-Hour (1 Day) Filter with 3-Hour Pending Verification Window
@@ -41,7 +44,9 @@ export async function GET(request: Request) {
         { createdAt: { $gte: twentyFourHoursAgo } },
         // Plus any article released within the last 3 hours (so pending 3h predictions remain in the new day until verified)
         { published_at: { $gte: threeHoursAgo } },
-        { scraped_at: { $gte: threeHoursAgo } }
+        { scraped_at: { $gte: threeHoursAgo } },
+        // real past predictions put back by data_pipeline/restore_predictions.py, until their restore period ends
+        { restored_until: { $gte: new Date() } }
       ]
     };
 

@@ -9,6 +9,7 @@ import EthereumSwapExecution from "@/components/trading/EthereumSwapExecution";
 import SwapStatusTracker from "@/components/trading/SwapStatusTracker";
 import type { SwapTrackingRecord } from "@/types/trading";
 import { ArrowDown, ArrowLeftRight, Clock3, ExternalLink, Loader2, ShieldCheck } from "lucide-react";
+import { destinationProblem } from "@/lib/destination-hint";
 
 type Pair = "ETH_TO_BTC" | "BTC_TO_ETH";
 type Quote = {
@@ -322,6 +323,15 @@ export default function BitcoinQuotePage() {
                 className="w-full rounded-xl border border-card-border bg-background px-4 py-3 text-sm text-foreground outline-none focus:border-primary"
                 required
               />
+              {destination.trim() && destinationProblem(destination, pair === "ETH_TO_BTC" ? "BTC" : "ETH") && (
+                <span role="status" className="block text-xs font-medium text-amber-500">{destinationProblem(destination, pair === "ETH_TO_BTC" ? "BTC" : "ETH")}</span>
+              )}
+              {pair === "BTC_TO_ETH" && connectedEthereumAddress && destination.trim() !== connectedEthereumAddress && (
+                <button type="button" onClick={() => { invalidateQuote(); setDestination(connectedEthereumAddress); }} className="text-xs font-semibold text-primary hover:underline">Use my connected MetaMask address</button>
+              )}
+              {pair === "ETH_TO_BTC" && connectedBitcoinAddress && destination.trim() !== connectedBitcoinAddress && (
+                <button type="button" onClick={() => { invalidateQuote(); setDestination(connectedBitcoinAddress); }} className="text-xs font-semibold text-primary hover:underline">Use my connected UniSat address</button>
+              )}
               <span className="block text-xs text-muted">{pair === "BTC_TO_ETH" && connectedBitcoinAddress ? "Bitcoin source wallet is connected above. Enter a regular Ethereum account address where you want to receive ETH. Smart-contract and delegated EIP-7702 destinations are not supported." : "Double-check the address and network. The final swap interface will ask for the address again."}</span>
             </label>
 

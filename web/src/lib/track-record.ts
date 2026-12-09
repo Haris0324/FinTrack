@@ -18,6 +18,9 @@ export type Outcome = {
   correct: boolean | null;
   publishedAt?: Date | null;
   verifiedAt?: Date | null;
+  directionalOutcome?: 'HIT' | 'MISS' | 'FLAT' | null;
+  directionalThresholdPct?: number | null;
+  directionalMinutes?: number | null;
 };
 
 const DIRS = ['BULLISH', 'NEUTRAL', 'BEARISH'] as const;
@@ -31,19 +34,21 @@ function confidenceOf(doc: any): number | null {
   return typeof doc?.score === 'number' ? Math.round(doc.score <= 1 ? doc.score * 100 : doc.score) : null;
 }
 
+// The 7/30/90-day filters select predictions by when the news was PUBLISHED. (They used to filter by
+// verification time, and because old rows were verified in one batch every period showed the same rows.)
 export async function loadOutcomes(db: Db, days: number): Promise<Outcome[]> {
   const since = new Date(Date.now() - days * 86400000);
   const stored = (await db
     .collection('prediction_outcomes')
-    .find({ verifiedAt: { $gte: since } })
-    .sort({ verifiedAt: -1 })
+    .find({ publishedAt: { $gte: since } })
+    .sort({ publishedAt: -1 })
     .limit(20000)
     .toArray()) as any[];
   const seen = new Set(stored.map((o) => String(o.articleId)));
   const fromNews = (await db
     .collection('news')
-    .find({ prediction_verified: true, verified_at: { $gte: since } })
-    .project({ title: 1, source: 1, impact: 1, sentiment: 1, score: 1, direction_probabilities: 1, predicted_direction: 1, actual_direction_3h: 1, actual_return_3h_pct: 1, prediction_correct_3h: 1, published_at: 1, verified_at: 1 })
+    .find({ prediction_verified: true, published_at: { $gte: since } })
+    .project({ directional_outcome: 1, directional_threshold_pct: 1, directional_minutes: 1, title: 1, source: 1, impact: 1, sentiment: 1, score: 1, direction_probabilities: 1, predicted_direction: 1, actual_direction_3h: 1, actual_return_3h_pct: 1, prediction_correct_3h: 1, published_at: 1, verified_at: 1 })
     .limit(5000)
     .toArray()) as any[];
   const extra: Outcome[] = fromNews
@@ -61,11 +66,52 @@ export async function loadOutcomes(db: Db, days: number): Promise<Outcome[]> {
       correct: typeof n.prediction_correct_3h === 'boolean' ? n.prediction_correct_3h : null,
       publishedAt: n.published_at || null,
       verifiedAt: n.verified_at || null,
+      directionalOutcome: n.directional_outcome || null,
+      directionalThresholdPct: n.directional_threshold_pct ?? null,
+      directionalMinutes: n.directional_minutes ?? null,
     }));
   return [
     ...stored.map((o) => ({ ...o, articleId: String(o.articleId), return3hPct: Number(o.return3hPct) })),
     ...extra,
-  ].filter((o) => o.actual && Number.isFinite(o.return3hPct));
+  ]
+    .filter((o) => o.actual && Number.isFinite(o.return3hPct))
+    .sort((a, b) => new Date(b.publishedAt || 0).getTime() - new Date(a.publishedAt || 0).getTime());
+}
+
+/** Directional-rule metrics (see lib/prediction-scoring.ts). Flat calls are reported, never counted as hits. */
+export function summarizeDirectional(outcomes: Outcome[]) {
+  const rated = outcomes.filter((o) => o.directionalOutcome);
+  const calls = rated.filter((o) => o.predicted === 'BULLISH' || o.predicted === 'BEARISH');
+  const hits = calls.filter((o) => o.directionalOutcome === 'HIT').length;
+  const misses = calls.filter((o) => o.directionalOutcome === 'MISS').length;
+  const flat = calls.filter((o) => o.directionalOutcome === 'FLAT').length;
+  const neutral = rated.filter((o) => o.predicted === 'NEUTRAL');
+  const neutralHits = neutral.filter((o) => o.directionalOutcome === 'HIT').length;
+  const all = rated.length;
+  const allHits = rated.filter((o) => o.directionalOutcome === 'HIT').length;
+  const thresholds = [...new Set(rated.map((o) => o.directionalThresholdPct).filter((v): v is number => typeof v === 'number'))];
+  return {
+    rated: all,
+    pendingRating: outcomes.length - all,
+    thresholdPct: thresholds[0] ?? null,
+    calls: calls.length,
+    hits,
+    misses,
+    flat,
+    // share of decided Bullish/Bearish calls (hit or miss) that were hits
+    hitRateDecided: pct(hits, hits + misses),
+    // share of ALL Bullish/Bearish calls that were hits (flat counted as not-a-hit)
+    hitRateAllCalls: pct(hits, calls.length),
+    neutralCalls: neutral.length,
+    neutralHitRate: pct(neutralHits, neutral.length),
+    overallHitRate: pct(allHits, all),
+  };
+}
+
+/** Confidence threshold ("abstain below X %"): how many calls remain and how they score. */
+export function confidenceCoverage(outcomes: Outcome[], minConfidence: number) {
+  const kept = outcomes.filter((o) => typeof o.confidence === 'number' && o.confidence >= minConfidence);
+  return { minConfidence, kept: kept.length, total: outcomes.length, coveragePct: pct(kept.length, outcomes.length) };
 }
 
 const pct = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 1000) / 10 : null);
@@ -97,7 +143,7 @@ export function summarizeOutcomes(outcomes: Outcome[]) {
 
   const byDayMap = new Map<string, { total: number; correct: number }>();
   for (const o of scored) {
-    const d = new Date(o.verifiedAt || o.publishedAt || Date.now()).toISOString().slice(0, 10);
+    const d = new Date(o.publishedAt || o.verifiedAt || Date.now()).toISOString().slice(0, 10);
     const cur = byDayMap.get(d) || { total: 0, correct: 0 };
     cur.total += 1;
     cur.correct += o.correct ? 1 : 0;
@@ -144,6 +190,9 @@ export function summarizeOutcomes(outcomes: Outcome[]) {
     directionalSignals: directional.length,
     directionalHitRate: pct(directional.filter((o) => o.correct).length, directional.length),
     avgSignalReturn3hPct: avgSignalReturn,
+    directionalRule: summarizeDirectional(outcomes),
+    firstPublishedAt: outcomes.length ? outcomes[outcomes.length - 1].publishedAt || null : null,
+    lastPublishedAt: outcomes.length ? outcomes[0].publishedAt || null : null,
     recent: outcomes.slice(0, 25).map((o) => ({
       title: o.title || '',
       source: o.source || '',
@@ -153,6 +202,9 @@ export function summarizeOutcomes(outcomes: Outcome[]) {
       correct: o.correct,
       confidence: o.confidence ?? null,
       verifiedAt: o.verifiedAt || null,
+      publishedAt: o.publishedAt || null,
+      directionalOutcome: o.directionalOutcome || null,
+      directionalMinutes: o.directionalMinutes ?? null,
     })),
   };
 }

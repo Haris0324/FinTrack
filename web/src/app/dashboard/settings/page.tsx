@@ -16,6 +16,7 @@ import { signOut, useSession } from "next-auth/react";
 import toast from "react-hot-toast";
 import { motion } from "framer-motion";
 import { useTheme } from "@/components/providers/ThemeProvider";
+import AppLoader from "@/components/ui/AppLoader";
 
 export default function SettingsPage() {
   const { data: session, update: updateSession } = useSession();
@@ -986,7 +987,7 @@ export default function SettingsPage() {
               <div className="space-y-4 mb-8">
                 {loadingActivities ? (
                   <div className="flex justify-center p-4">
-                    <Loader2 className="w-6 h-6 animate-spin text-muted" />
+                    <AppLoader inline label="Loading" />
                   </div>
                 ) : activities.length > 0 ? activities.map((log, i) => (
                   <div key={i} className="p-4 rounded-lg border border-card-border bg-background flex items-center justify-between hover:bg-card-border/30 transition-colors">
