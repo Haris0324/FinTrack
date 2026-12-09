@@ -81,6 +81,7 @@ def verify_pending_predictions(collection, limit: int = 200):
         # extra fields are only copied into prediction_outcomes (track record)
         "title": 1, "source": 1, "impact": 1, "sentiment": 1, "score": 1,
         "direction_probabilities": 1, "estimated_price_change_pct": 1,
+        "link": 1, "relevance": 1, "relevance_category": 1, "matched_past_event": 1,
     }).sort("published_at", ASCENDING).limit(limit)
 
     verified = failed = 0

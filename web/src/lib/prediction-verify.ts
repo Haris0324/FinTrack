@@ -170,6 +170,10 @@ export async function verifyDuePredictions(db: Db, { limit = 12, budgetMs = 8000
             directionalOutcome: merged.directional_outcome ?? null,
             directionalThresholdPct: merged.directional_threshold_pct ?? null,
             directionalMinutes: merged.directional_minutes ?? null,
+            // kept so Historical Patterns can show the past week after the 48 h news clean-up
+            link: doc.link || null,
+            relevance: doc.relevance || doc.relevance_category || null,
+            matchedPastEvent: doc.matched_past_event || null,
             publishedAt: pub,
             verifiedAt: merged.verified_at || new Date(),
           },
