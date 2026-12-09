@@ -19,6 +19,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
+import AppLoader from "@/components/ui/AppLoader";
 
 type Env = "testnet" | "live";
 type Connection = {
@@ -253,7 +254,7 @@ export default function ExchangeTradingPage() {
   if (loading) {
     return (
       <div className="flex items-center justify-center py-24 text-muted">
-        <Loader2 className="mr-2 h-5 w-5 animate-spin" /> Loading exchange accounts…
+        <span className="mr-3"><AppLoader inline size="sm" label="Loading" /></span> Loading exchange accounts…
       </div>
     );
   }

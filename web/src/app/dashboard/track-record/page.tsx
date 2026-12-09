@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { CheckCircle2, Info, Loader2, Target, XCircle } from "lucide-react";
 import { useTheme } from "@/components/providers/ThemeProvider";
+import AppLoader from "@/components/ui/AppLoader";
 
 type Summary = {
   days: number;
@@ -92,7 +93,7 @@ export default function TrackRecordPage() {
       </header>
 
       {loading && !data ? (
-        <div className="flex items-center justify-center py-20 text-muted"><Loader2 className="mr-2 h-5 w-5 animate-spin" /> Loading verified predictions…</div>
+        <AppLoader label="Loading verified predictions…" />
       ) : error ? (
         <p className="rounded-xl border border-danger/30 bg-danger/5 p-4 text-sm text-danger">{error}</p>
       ) : data ? (

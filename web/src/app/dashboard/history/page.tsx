@@ -5,6 +5,7 @@ import DashboardLayout from "@/components/layout/DashboardLayout";
 import { Clock, Calendar, TrendingUp, Search, Activity, ChevronRight, Loader2, ExternalLink } from "lucide-react";
 import { LineChart, Line, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from 'recharts';
 import { useTheme } from "@/components/providers/ThemeProvider";
+import AppLoader from "@/components/ui/AppLoader";
 
 interface TimelinePoint {
   day: string;
@@ -399,7 +400,7 @@ export default function HistoricalPatterns() {
               </div>
             ) : (
               <div className="p-12 rounded-xl bg-card border border-card-border flex items-center justify-center">
-                <Loader2 className="w-8 h-8 text-primary animate-spin" />
+                <AppLoader inline size="lg" label="Loading" />
               </div>
             )}
           </div>
@@ -428,7 +429,7 @@ export default function HistoricalPatterns() {
           <div className="space-y-2.5">
             {loading ? (
               <div className="py-12 flex flex-col items-center justify-center gap-2 text-muted">
-                <Loader2 className="w-6 h-6 animate-spin text-primary" />
+                <AppLoader inline label="Loading" />
                 <p className="text-xs">Loading matching live news events...</p>
               </div>
             ) : similarEventsList.length === 0 ? (

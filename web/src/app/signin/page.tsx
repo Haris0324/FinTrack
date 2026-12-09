@@ -8,6 +8,7 @@ import { Suspense, useState, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import toast from "react-hot-toast";
 import { motion } from "framer-motion";
+import AppLoader from "@/components/ui/AppLoader";
 
 function SignInContent() {
   const router = useRouter();
@@ -333,7 +334,7 @@ export default function SignIn() {
   return (
     <Suspense fallback={
       <div className="min-h-screen bg-background flex items-center justify-center">
-        <Loader2 className="w-8 h-8 text-primary animate-spin" />
+        <AppLoader inline size="lg" label="Loading" />
       </div>
     }>
       <SignInContent />

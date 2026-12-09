@@ -21,6 +21,7 @@ import AdminEngagementPanel from "./engagement-panel";
 import TradingViewChart from "@/components/admin/TradingViewChart";
 import TradingViewGauge from "@/components/admin/TradingViewGauge";
 import { setGuideContext } from "@/components/guide/FeatureGuide";
+import AppLoader from "@/components/ui/AppLoader";
 
 type Source = { name: string; url: string; enabled: boolean; articles24h: number };
 type HourlyPoint = { time: string; articles: number; highImpact: number };
@@ -294,7 +295,7 @@ export default function AdminPanel() {
   if (loading) {
     return (
       <div className="flex min-h-[60vh] flex-col items-center justify-center gap-3 text-muted">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+        <AppLoader inline size="lg" label="Loading" />
         <p className="text-sm font-medium">Loading administrative intelligence console…</p>
       </div>
     );

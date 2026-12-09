@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import toast from "react-hot-toast";
 import { Bookmark, CheckCircle2, Clock, ExternalLink, Loader2, Search, Trash2, XCircle } from "lucide-react";
+import AppLoader from "@/components/ui/AppLoader";
 
 type Saved = {
   _id: string;
@@ -62,7 +63,7 @@ export default function SavedNewsPage() {
     else toast.error("Could not save note");
   };
 
-  if (loading) return <div className="flex items-center justify-center py-24 text-muted"><Loader2 className="mr-2 h-5 w-5 animate-spin" /> Loading…</div>;
+  if (loading) return <AppLoader label="Loading…" />;
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">

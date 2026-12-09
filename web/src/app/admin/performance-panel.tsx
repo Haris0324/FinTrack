@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Download, Loader2, RefreshCw } from "lucide-react";
 import { useTheme } from "@/components/providers/ThemeProvider";
+import AppLoader from "@/components/ui/AppLoader";
 
 const card = "rounded-xl border border-card-border bg-card";
 const DIRS = ["BULLISH", "NEUTRAL", "BEARISH"] as const;
@@ -101,7 +102,7 @@ export default function AdminPerformancePanel() {
       </div>
 
       {loading && !data ? (
-        <div className="flex items-center justify-center py-16 text-muted"><Loader2 className="mr-2 h-5 w-5 animate-spin" /> Loading…</div>
+        <AppLoader label="Loading…" />
       ) : error ? (
         <p className="rounded-lg border border-danger/30 bg-danger/5 p-3 text-xs text-danger">{error}</p>
       ) : p ? (

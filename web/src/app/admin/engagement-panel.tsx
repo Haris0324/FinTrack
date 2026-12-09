@@ -5,6 +5,7 @@ import toast from "react-hot-toast";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { CheckCircle2, Loader2, Megaphone, RefreshCw, Send, XCircle } from "lucide-react";
 import { useTheme } from "@/components/providers/ThemeProvider";
+import AppLoader from "@/components/ui/AppLoader";
 
 const card = "rounded-xl border border-card-border bg-card";
 
@@ -148,7 +149,7 @@ export default function AdminEngagementPanel() {
       </form>
 
       {loading && !data ? (
-        <div className="flex items-center justify-center py-12 text-muted"><Loader2 className="mr-2 h-5 w-5 animate-spin" /> Loading…</div>
+        <AppLoader label="Loading…" />
       ) : n && u && f ? (
         <>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
