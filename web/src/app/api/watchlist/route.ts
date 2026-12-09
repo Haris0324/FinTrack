@@ -4,6 +4,8 @@ import connectToDatabase from '@/lib/mongoose';
 import User from '@/models/User';
 import { matchWatchKeyword, sanitizeWatchKeywords } from '@/lib/notifications';
 import { sessionUserId, unauthorized } from '@/lib/user-session';
+import AlertNotification from '@/models/AlertNotification';
+import { canEmailUser, sendPersonalAlertEmail } from '@/lib/email';
 
 export const dynamic = 'force-dynamic';
 
@@ -35,6 +37,7 @@ export async function GET() {
       publishedAt: n.published_at || null,
     }));
   const counts = Object.fromEntries(keywords.map((k) => [k, matches.filter((m) => m.keyword === k).length]));
+  await alertFreshMatches(userId, matches).catch((e) => console.error('watchlist alert', e?.message));
   return NextResponse.json({ success: true, keywords, counts, matches }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
@@ -46,4 +49,49 @@ export async function PUT(req: NextRequest) {
   await connectToDatabase();
   await User.updateOne({ _id: userId }, { $set: { 'notificationPreferences.watchKeywords': keywords } });
   return NextResponse.json({ success: true, keywords, message: 'Watchlist saved' });
+}
+
+/**
+ * Watchlist hits from the last 24 h that this user has not been alerted about yet: create the in-app alert
+ * and e-mail the signed-in user once (the pipeline does the same for every user on each cycle).
+ */
+async function alertFreshMatches(userId: string, matches: Array<{ keyword: string | null; id: string; title: string; link: string; source: string; predictedDirection: string; estimatedPriceChangePct: string; impact: string; publishedAt: any }>) {
+  const fresh = matches.filter((m) => m.publishedAt && Date.now() - new Date(m.publishedAt).getTime() < 24 * 3600 * 1000);
+  const created: typeof fresh = [];
+  for (const m of fresh.slice(0, 10)) {
+    const res = await AlertNotification.updateOne(
+      { userId, articleId: m.id },
+      {
+        $setOnInsert: {
+          userId,
+          articleId: m.id,
+          title: m.title,
+          source: m.source,
+          link: m.link,
+          predictedDirection: m.predictedDirection,
+          estimatedPriceChangePct: m.estimatedPriceChangePct || '0.00%',
+          impactLevel: m.impact || 'LOW IMPACT',
+          priority: 'HIGH',
+          topic: 'Watchlist',
+          watchKeyword: m.keyword || '',
+          channelsDispatched: ['in_app'],
+          deliveryMode: 'immediate',
+          digestSent: true,
+          publishedAt: m.publishedAt,
+        },
+      },
+      { upsert: true }
+    );
+    if (res.upsertedCount === 1) created.push(m);
+  }
+  if (!created.length) return;
+  const user = await User.findById(userId).select('email isVerified notificationPreferences.channels').lean();
+  if (!canEmailUser(user)) return;
+  await sendPersonalAlertEmail(
+    (user as any).email,
+    `FinTrack watchlist: ${created.length} headline(s) matched ${[...new Set(created.map((m) => m.keyword))].join(', ')}`,
+    created.map((m) => `[${m.keyword}] ${m.title} (${m.source}) - predicted ${m.predictedDirection} ${m.estimatedPriceChangePct}`),
+    created[0].link || undefined
+  );
+  await AlertNotification.updateMany({ userId, articleId: { $in: created.map((m) => m.id) } }, { $addToSet: { channelsDispatched: 'email' } });
 }

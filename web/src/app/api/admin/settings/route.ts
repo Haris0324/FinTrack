@@ -60,8 +60,8 @@ export async function PUT(request: Request) {
 
     const waEnabled = typeof whatsappChannelEnabled === "boolean" ? whatsappChannelEnabled : true;
     const waAuto = typeof whatsappAutoBroadcast === "boolean" ? whatsappAutoBroadcast : true;
-    // which predictions the pipeline posts to the WhatsApp channel: high impact only (default), medium+ or all
-    const waLevel = whatsappBroadcastLevel === "medium" || whatsappBroadcastLevel === "all" ? whatsappBroadcastLevel : "high";
+    // which predictions the pipeline posts to the WhatsApp channel: every prediction (default), medium+ or high only
+    const waLevel = whatsappBroadcastLevel === "medium" || whatsappBroadcastLevel === "high" ? whatsappBroadcastLevel : "all";
     const waName =
       typeof whatsappChannelName === "string" && whatsappChannelName.trim()
         ? whatsappChannelName.trim()

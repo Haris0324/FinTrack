@@ -44,7 +44,7 @@ export async function POST(req: Request) {
   // Critical announcements reach everyone; others respect the "System Updates" toggle.
   const filter: Record<string, unknown> = { isActive: { $ne: false } };
   if (severity !== 'critical') filter['notificationPreferences.channels.systemUpdates'] = { $ne: false };
-  const users = await db.collection('users').find(filter, { projection: { email: 1, pushSubscription: 1, pushSubscriptions: 1, notificationPreferences: 1 } }).toArray();
+  const users = await db.collection('users').find(filter, { projection: { email: 1, isVerified: 1, pushSubscription: 1, pushSubscriptions: 1, notificationPreferences: 1 } }).toArray();
 
   const now = new Date();
   const key = `announcement:${ann._id}`;
@@ -89,7 +89,7 @@ export async function POST(req: Request) {
           if (r.expired.length) await db.collection('users').updateOne({ _id: u._id }, { $pull: { pushSubscriptions: { endpoint: { $in: r.expired } } } as any });
         }
       }
-      if (channels.includes('email') && emailReady && u.email && userChannels.email !== false) {
+      if (channels.includes('email') && emailReady && u.email && u.isVerified !== false && userChannels.email !== false) {
         try {
           await sendAnnouncementEmail(u.email, title, text);
           emailCount += 1;

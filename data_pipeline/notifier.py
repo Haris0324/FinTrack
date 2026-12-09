@@ -292,6 +292,11 @@ def send_push(db, user: dict, title: str, body: str, url: str = "/dashboard/aler
     return delivered
 
 
+def email_ok(user: dict) -> bool:
+    """Only e-mail addresses the user has verified. Unverified sign-ups (e.g. throw-away test accounts) get no mail."""
+    return bool(user.get("email")) and user.get("isVerified") is not False
+
+
 def email_configured() -> bool:
     return bool(os.getenv("EMAIL_USER") and os.getenv("EMAIL_PASS"))
 
@@ -351,7 +356,8 @@ def broadcast_to_whatsapp_channel(db, articles: list[dict], admin: dict) -> int:
         return 0
     posted = 0
     log = db["whatsapp_broadcasts"]
-    level = str(admin.get("whatsappBroadcastLevel") or "high")
+    # default: every new prediction goes to the channel (admin can narrow it to medium/high impact)
+    level = str(admin.get("whatsappBroadcastLevel") or "all")
     allowed = {"high": {"HIGH IMPACT"}, "medium": {"HIGH IMPACT", "MEDIUM IMPACT"}}.get(level)  # None = every prediction
     for art in articles:
         tier = impact_tier(art, admin)
@@ -375,7 +381,7 @@ def broadcast_to_whatsapp_channel(db, articles: list[dict], admin: dict) -> int:
             "createdAt": now_utc(),
         })
         posted += int(delivered)
-        if posted >= 5:  # flood guard per cycle
+        if posted >= 10:  # flood guard per cycle
             break
     return posted
 
@@ -393,7 +399,7 @@ def dispatch_new_article_alerts(db, articles: list[dict], admin: dict) -> dict:
     alerts = db["alertnotifications"]
     users = db["users"].find({"isActive": {"$ne": False}}, {
         "email": 1, "phone": 1, "phoneVerified": 1, "notificationPreferences": 1,
-        "pushSubscription": 1, "pushSubscriptions": 1, "whatsappOptIn": 1,
+        "pushSubscription": 1, "pushSubscriptions": 1, "whatsappOptIn": 1, "isVerified": 1,
     })
     for user in users:
         try:
@@ -464,7 +470,9 @@ def dispatch_new_article_alerts(db, articles: list[dict], admin: dict) -> dict:
 
             for doc in immediate:
                 channels = ["in_app"]
-                if prefs["channels"]["webPush"]:
+                # e-mail and web push carry HIGH IMPACT news and the user's own watchlist hits; the rest stays in-app / digest
+                doc["_external"] = doc["impactLevel"] == "HIGH IMPACT" or bool(doc.get("watchKeyword"))
+                if prefs["channels"]["webPush"] and doc["_external"]:
                     head = f"Watchlist: {doc['watchKeyword']}" if doc.get("watchKeyword") else f"{doc['impactLevel']} · {doc['topic']}"
                     n = send_push(db, user, f"FinTrack {head}",
                                   format_alert_text(doc, prefs["contentConfig"]), "/dashboard/alerts", f"alert-{doc['articleId']}")
@@ -475,13 +483,17 @@ def dispatch_new_article_alerts(db, articles: list[dict], admin: dict) -> dict:
                     channels.append("whatsapp_channel")
                 doc["_channels"] = channels
 
-            if immediate and prefs["channels"]["email"] and user.get("email"):
+            mail_items = [d for d in immediate if d.get("_external")]
+            if mail_items and prefs["channels"]["email"] and email_ok(user):
                 body = "\n\n".join(
-                    f"[{d['impactLevel']}] {format_alert_text(d, prefs['contentConfig'])}\n{d.get('link', '')}" for d in immediate[:10]
+                    f"[{'WATCHLIST: ' + d['watchKeyword'] if d.get('watchKeyword') else d['impactLevel']}] {format_alert_text(d, prefs['contentConfig'])}\n{d.get('link', '')}"
+                    for d in mail_items[:10]
                 )
-                if send_email(user["email"], f"FinTrack alert: {len(immediate)} new signal(s)", body):
+                subject = (f"FinTrack watchlist alert: {mail_items[0]['watchKeyword']}" if all(d.get("watchKeyword") for d in mail_items)
+                           else f"FinTrack high-impact alert: {len(mail_items)} new signal(s)")
+                if send_email(user["email"], subject, body):
                     stats["emails"] += 1
-                    for d in immediate:
+                    for d in mail_items:
                         d["_channels"].append("email")
             for d in immediate:
                 alerts.update_one({"_id": d["_id"]}, {"$set": {"channelsDispatched": d["_channels"], "updatedAt": now_utc()}})
@@ -526,7 +538,7 @@ def process_due_digests(db, admin: dict, force_user_email: str | None = None) ->
             if send_push(db, user, title, format_alert_text(top, prefs["contentConfig"]), "/dashboard/alerts", "fintrack-digest"):
                 channels.append("web_push")
         wants_email = prefs["channels"]["email"] and (prefs["channels"]["newsDigest"] or mode in ("hourly_digest", "daily_digest") or quiet_items)
-        if wants_email and user.get("email"):
+        if wants_email and email_ok(user):
             body = "\n\n".join(
                 f"[{a.get('impactLevel')}] {format_alert_text(a, prefs['contentConfig'])}\n{a.get('link', '')}" for a in to_send[:25]
             )
@@ -742,7 +754,7 @@ def send_weekly_reports(db, force_user_email: str | None = None) -> dict:
         s = weekly_summary(db, user["_id"], since)
         acc_line = (f"Live 3h direction accuracy: {s['accuracy']:.1f}% on {s['verified']} verified predictions"
                     if s["accuracy"] is not None else "Live accuracy: not enough verified predictions this week")
-        if send_report and user.get("email"):
+        if send_report and email_ok(user):
             if price is None:
                 price = btc_week_change() or (0, 0)
             p0, p1 = price

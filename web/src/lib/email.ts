@@ -181,3 +181,25 @@ export const sendAnnouncementEmail = async (email: string, title: string, body: 
     html: `<div style="font-family:Arial,sans-serif;max-width:560px"><h2 style="color:#f97316">${escape(title)}</h2><p style="white-space:pre-line;color:#333">${escape(body)}</p><p style="color:#888;font-size:12px">You receive this because System Updates are enabled in your FinTrack notification settings.</p></div>`,
   });
 };
+
+/** Personal alert to the signed-in user (price target hit, watchlist keyword match). */
+export const sendPersonalAlertEmail = async (email: string, subject: string, lines: string[], link?: string) => {
+  const escape = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
+  const appUrl = process.env.APP_URL || process.env.NEXTAUTH_URL || '';
+  await transporter.sendMail({
+    from: `"FinTrack Alerts" <${emailUser}>`,
+    to: email,
+    subject,
+    text: `${lines.join('\n')}${link ? `\n\n${link}` : ''}\n\nManage alerts: ${appUrl}/dashboard/settings\n— FinTrack`,
+    html: `<div style="font-family:Arial,sans-serif;max-width:560px"><h2 style="color:#f97316">${escape(subject)}</h2>${lines
+      .map((l) => `<p style="color:#333">${escape(l)}</p>`)
+      .join('')}${link ? `<p><a href="${escape(link)}" style="color:#f97316">Open</a></p>` : ''}<p style="color:#888;font-size:12px">Sent because e-mail alerts are on in your FinTrack settings. <a href="${escape(appUrl)}/dashboard/settings">Manage alerts</a></p></div>`,
+  });
+};
+
+/** Only send to verified addresses with the e-mail channel switched on. */
+export function canEmailUser(user: any, channel: 'email' | 'priceAlerts' = 'email'): boolean {
+  const ch = user?.notificationPreferences?.channels || {};
+  if (!user?.email || user?.isVerified === false || ch.email === false) return false;
+  return channel === 'priceAlerts' ? ch.priceAlerts !== false : true;
+}

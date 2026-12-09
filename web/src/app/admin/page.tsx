@@ -120,7 +120,7 @@ export default function AdminPanel() {
   const [whatsappChannelUrl, setWhatsappChannelUrl] = useState("");
   const [whatsappWebhookUrl, setWhatsappWebhookUrl] = useState("");
   const [whatsappAutoBroadcast, setWhatsappAutoBroadcast] = useState(true);
-  const [whatsappBroadcastLevel, setWhatsappBroadcastLevel] = useState("high");
+  const [whatsappBroadcastLevel, setWhatsappBroadcastLevel] = useState("all");
   const [batchDigestIntervalMins, setBatchDigestIntervalMins] = useState("60");
   const [priceAlertThresholdPct, setPriceAlertThresholdPct] = useState("3");
   const [waProvider, setWaProvider] = useState<{ autoPostReady: boolean; otpVerification: boolean } | null>(null);
@@ -174,7 +174,7 @@ export default function AdminPanel() {
       setWhatsappChannelUrl(result.settings?.whatsappChannelUrl || "");
       setWhatsappWebhookUrl(result.settings?.whatsappWebhookUrl || "");
       setWhatsappAutoBroadcast(result.settings?.whatsappAutoBroadcast ?? true);
-      setWhatsappBroadcastLevel(result.settings?.whatsappBroadcastLevel || "high");
+      setWhatsappBroadcastLevel(result.settings?.whatsappBroadcastLevel || "all");
       setBatchDigestIntervalMins(String(result.settings?.batchDigestIntervalMins ?? 60));
       setPriceAlertThresholdPct(String(result.settings?.priceAlertThresholdPct ?? 3));
       setWaProvider(result.settings?.whatsappProvider ?? null);
@@ -962,7 +962,7 @@ export default function AdminPanel() {
                     >
                       <option value="high">High impact only (predicted move ≥ high-impact threshold)</option>
                       <option value="medium">Medium and high impact</option>
-                      <option value="all">Every new prediction (demo / testing)</option>
+                      <option value="all">Every new prediction (default)</option>
                     </select>
                   </label>
 
