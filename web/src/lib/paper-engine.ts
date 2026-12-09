@@ -118,6 +118,11 @@ export function placeOrder(b: Balances, req: OrderRequest, marketPrice: number):
   if (!(price > 0)) throw new OrderError(`Enter a ${req.type === 'LIMIT' ? 'limit' : 'stop'} price.`);
   if (!(qty > 0)) throw new OrderError('Enter a BTC quantity.');
   if (qty * price < MIN_NOTIONAL_USD) throw new OrderError(`Minimum order is $${MIN_NOTIONAL_USD}.`);
+  // a limit order that is already marketable executes at once at the (better) market price, like an exchange
+  if (req.type === 'LIMIT' && ((side === 'BUY' && price >= marketPrice) || (side === 'SELL' && price <= marketPrice))) {
+    const { balances, fill } = applyFill(b, side, qty, marketPrice);
+    return { kind: 'filled', balances, fill };
+  }
   if (req.type === 'STOP') {
     if (side === 'SELL' && price >= marketPrice) throw new OrderError('A stop-loss sell must be below the current price.');
     if (side === 'BUY' && price <= marketPrice) throw new OrderError('A stop buy must be above the current price.');

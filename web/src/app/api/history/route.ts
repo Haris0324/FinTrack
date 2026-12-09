@@ -126,7 +126,7 @@ export async function GET() {
       });
     const similarEvents = [...fromNews, ...fromOutcomes]
       .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt))
-      .slice(0, 60);
+      .slice(0, 250);
     const daysCovered = [...new Set(similarEvents.map((e) => e.publishedAt.slice(0, 10)))];
 
     return NextResponse.json(

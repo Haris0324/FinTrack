@@ -9,6 +9,7 @@ import { sessionUserId, unauthorized } from '@/lib/user-session';
 import { fetchBars } from '@/lib/prediction-verify';
 import {
   type Balances,
+  type Fill,
   type OpenOrder,
   FEE_RATE,
   MIN_NOTIONAL_USD,
@@ -24,6 +25,7 @@ export const dynamic = 'force-dynamic';
 const START_USDT = 10000;
 const START_BTC = 0.1; // demo accounts start with both assets, like an exchange demo wallet
 const round = (n: number, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
+const tradeFields = (f: Fill) => ({ side: f.side, btcQty: f.qtyBtc, priceUsd: f.priceUsd, notionalUsd: f.notionalUsd, feeUsd: f.feeUsd, realizedPnlUsd: f.realizedPnlUsd });
 
 async function getAccount(userId: string, price: number | null) {
   const found = await PaperAccount.findOne({ userId });
@@ -111,7 +113,7 @@ async function matchOpenOrders(userId: string, acc: any, livePrice: number | nul
     const claimed = await PaperOrder.updateOne({ _id: o._id, status: 'OPEN' }, { $set: { status: 'FILLED', filledPrice: hit.px, filledAt: new Date(hit.b.t * 60000) } });
     if (claimed.modifiedCount !== 1) continue;
     await saveBalances(acc, balances);
-    await PaperTrade.create({ userId, ...fill, orderType: o.type, orderId: String(o._id), priceSource: got?.source || 'live', followedSignal: false });
+    await PaperTrade.create({ userId, ...tradeFields(fill), orderType: o.type, orderId: String(o._id), priceSource: got?.source || 'live', followedSignal: false });
     filled++;
   }
   return filled;
@@ -219,7 +221,7 @@ export async function POST(req: NextRequest) {
     const placed = placeOrder(toBalances(acc), { side, type, qtyBtc: Number.isFinite(qtyBtc) ? qtyBtc : undefined, quoteUsd, price: Number(body?.price) }, price);
     if (placed.kind === 'filled') {
       await saveBalances(acc, placed.balances);
-      const saved = await PaperTrade.create({ userId, ...placed.fill, orderType: 'MARKET', priceSource: live.source, followedSignal: followSignal, signal });
+      const saved = await PaperTrade.create({ userId, ...tradeFields(placed.fill), orderType: 'MARKET', priceSource: live.source, followedSignal: followSignal, signal });
       return NextResponse.json({
         success: true,
         message: `Market ${side === 'BUY' ? 'buy' : 'sell'} filled: ${round(placed.fill.qtyBtc, 6)} BTC at $${round(price).toLocaleString()}${followSignal ? ' (following FinTrack signal)' : ''}.`,

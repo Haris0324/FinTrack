@@ -66,6 +66,12 @@ test('stop-loss sell must be below market, triggers on the way down and locks th
   assert.ok(f.fill.realizedPnlUsd < 0);
 });
 
+test('a marketable limit order fills immediately at the market price', () => {
+  const r = placeOrder({ ...fresh(), btc: 0.1, costBasisUsd: 5000 }, { side: 'SELL', type: 'LIMIT', qtyBtc: 0.01, price: 25_000 }, 50_000);
+  assert.equal(r.kind, 'filled');
+  if (r.kind === 'filled') assert.equal(r.fill.priceUsd, 50_000);
+});
+
 test('orders below the minimum notional are refused', () => {
   assert.throws(() => placeOrder(fresh(), { side: 'BUY', type: 'MARKET', quoteUsd: 5 }, 50_000), OrderError);
 });
