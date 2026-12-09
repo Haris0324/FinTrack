@@ -117,6 +117,43 @@ def get_admin_scraping_settings():
         if client:
             client.close()
 
+_FEED_LINK_RX = re.compile(r"<link[^>]+type=[\"']application/(?:rss|atom)\+xml[\"'][^>]*>", re.I)
+_HREF_RX = re.compile(r"href=[\"']([^\"']+)[\"']", re.I)
+
+
+def resolve_feed(url: str):
+    """Return (parsed feed, feed URL used, how) for any source URL an admin adds.
+
+    1. the URL itself if it is an RSS/Atom feed;
+    2. else the feed the web page advertises (<link rel="alternate" type="application/rss+xml">);
+    3. else Google News' RSS search restricted to that site (site:<domain> bitcoin OR crypto),
+       so plain home pages such as https://www.reuters.com/ still feed the pipeline.
+    """
+    feed = feedparser.parse(url, agent="Mozilla/5.0 (FinTrack news pipeline)")
+    if feed.entries:
+        return feed, url, "rss"
+    try:
+        from urllib.parse import urljoin, urlparse, quote_plus
+        html = requests.get(url, timeout=10, headers={"User-Agent": "Mozilla/5.0 (FinTrack news pipeline)"}).text[:400000]
+        for tag in _FEED_LINK_RX.findall(html):
+            m = _HREF_RX.search(tag)
+            if m:
+                found = urljoin(url, m.group(1))
+                f2 = feedparser.parse(found, agent="Mozilla/5.0 (FinTrack news pipeline)")
+                if f2.entries:
+                    return f2, found, "discovered"
+    except Exception:
+        pass
+    from urllib.parse import urlparse, quote_plus
+    host = (urlparse(url).hostname or "").removeprefix("www.")
+    if host and "news.google.com" not in host:
+        g = f"https://news.google.com/rss/search?q={quote_plus(f'site:{host} (bitcoin OR crypto OR btc)')}&hl=en-US&gl=US&ceid=US:en"
+        f3 = feedparser.parse(g)
+        if f3.entries:
+            return f3, g, "google-news-site"
+    return feed, url, "none"
+
+
 def parse_published_date(published_str: str, now_utc: datetime) -> datetime:
     """Parses RSS published date string into UTC datetime object."""
     if not published_str:
@@ -151,8 +188,8 @@ def fetch_rss_news():
     for source in settings["feeds"]:
         feed_url = source["url"]
         try:
-            print(f"Fetching from {feed_url}...")
-            feed = feedparser.parse(feed_url)
+            feed, used_url, how = resolve_feed(feed_url)
+            print(f"Fetching from {feed_url} ({how}{'' if used_url == feed_url else ' -> ' + used_url}): {len(feed.entries)} entries")
             for entry in feed.entries[:10]:
                 title = entry.get("title", "")
                 summary = entry.get("summary", "")
