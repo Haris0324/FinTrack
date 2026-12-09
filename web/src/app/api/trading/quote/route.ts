@@ -9,6 +9,7 @@ import { readBoundedTradingJson } from "@/lib/trading-http";
 import { checkEthereumDestination } from "@/lib/ethereum-destination-check";
 import { isValidBitcoinMainnetAddress } from "@/lib/bitcoin-address";
 import { normalizeBitcoinMainnetAddress } from "@/lib/bitcoin-address-normalize";
+import { destinationProblem } from "@/lib/destination-hint";
 
 export const dynamic = "force-dynamic";
 
@@ -317,7 +318,8 @@ export async function POST(request: Request) {
   }
 
   if (!isValidDestination(body.destination, pair.toSymbol)) {
-    return NextResponse.json({ error: `Enter a valid ${pair.toSymbol} mainnet destination address` }, { status: 400 });
+    const why = typeof body.destination === "string" ? destinationProblem(body.destination, pair.toSymbol as "BTC" | "ETH") : null;
+    return NextResponse.json({ error: `Enter a valid ${pair.toSymbol} mainnet destination address. ${why || "The address checksum is wrong; copy it again from your wallet."}` }, { status: 400 });
   }
 
   try {
