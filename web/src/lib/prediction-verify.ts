@@ -7,6 +7,7 @@ import type { Db } from 'mongodb';
 import {
   type Bar,
   WINDOW_MINUTES,
+  DIRECTIONAL_RULE_VERSION,
   directionalOutcome,
   directionalThresholdPct,
   neutralBandPct,
@@ -92,6 +93,7 @@ export async function verifyDuePredictions(db: Db, { limit = 12, budgetMs = 8000
         // keep the best move updating until the 3-hour window has closed
         { directional_final: { $ne: true } },
         { directional_threshold_pct: { $ne: directionalThresholdPct() } },
+        { directional_rule: { $ne: DIRECTIONAL_RULE_VERSION } },
       ],
     })
     .sort({ published_at: 1 })
@@ -117,7 +119,7 @@ export async function verifyDuePredictions(db: Db, { limit = 12, budgetMs = 8000
     const band = neutralBandPct(doc.prediction_engine);
     const set: Record<string, unknown> = {};
 
-    if (doc.directional_final !== true || doc.directional_threshold_pct !== threshold || !doc.directional_outcome) {
+    if (doc.directional_final !== true || doc.directional_threshold_pct !== threshold || !doc.directional_outcome || doc.directional_rule !== DIRECTIONAL_RULE_VERSION) {
       const d = directionalOutcome(doc.predicted_direction, p0, bars, startMin, { thresholdPct: threshold, neutralBandPct: band, windowComplete });
       Object.assign(set, {
         directional_max_up_pct: d.maxUpPct,
@@ -125,6 +127,8 @@ export async function verifyDuePredictions(db: Db, { limit = 12, budgetMs = 8000
         directional_best_move_pct: d.bestMovePct,
         directional_best_move_minutes: d.bestMoveMinutes,
         directional_final: windowComplete,
+        directional_rule: DIRECTIONAL_RULE_VERSION,
+        directional_opposite_reached: d.oppositeReached,
         directional_checked_at: new Date(),
       });
       if (d.outcome) {
@@ -185,6 +189,8 @@ export async function verifyDuePredictions(db: Db, { limit = 12, budgetMs = 8000
             directionalThresholdPct: merged.directional_threshold_pct ?? null,
             directionalMinutes: merged.directional_minutes ?? null,
             bestMovePct: merged.directional_best_move_pct ?? null,
+            oppositeReached: merged.directional_opposite_reached ?? null,
+            directionalRule: merged.directional_rule ?? null,
             bestMoveMinutes: merged.directional_best_move_minutes ?? null,
             // kept so Historical Patterns can show the past week after the 48 h news clean-up
             link: doc.link || null,
@@ -216,6 +222,7 @@ export async function backfillDirectional(db: Db, { limit = 20, budgetMs = 8000 
         { directionalOutcome: { $exists: false } },
         { directionalThresholdPct: { $ne: directionalThresholdPct() } },
         { bestMovePct: { $exists: false } },
+        { directionalRule: { $ne: DIRECTIONAL_RULE_VERSION } },
       ],
     })
     .sort({ publishedAt: -1 })
@@ -248,6 +255,8 @@ export async function backfillDirectional(db: Db, { limit = 20, budgetMs = 8000 
           directionalPriceSource: got.source,
           bestMovePct: d.bestMovePct,
           bestMoveMinutes: d.bestMoveMinutes,
+          oppositeReached: d.oppositeReached,
+          directionalRule: DIRECTIONAL_RULE_VERSION,
         },
       }
     );

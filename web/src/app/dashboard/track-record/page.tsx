@@ -21,7 +21,7 @@ type Summary = {
   directionalHitRate: number | null;
   avgSignalReturn3hPct: number | null;
   recent: Array<{ title: string; source: string; predicted: string | null; actual: string; return3hPct: number; correct: boolean | null; confidence: number | null; verifiedAt: string | null; publishedAt: string | null; directionalOutcome: "HIT" | "MISS" | "FLAT" | null; directionalMinutes: number | null; bestMovePct?: number | null; bestMoveMinutes?: number | null }>;
-  directionalRule: { rated: number; thresholdPct: number | null; calls: number; hits: number; misses: number; flat: number; hitRateDecided: number | null; hitRateAllCalls: number | null; neutralCalls: number; neutralHitRate: number | null; overallHitRate: number | null };
+  directionalRule: { rated: number; thresholdPct: number | null; calls: number; hits: number; misses: number; flat: number; hitRateDecided: number | null; hitRateAllCalls: number | null; neutralCalls: number; neutralHitRate: number | null; overallHitRate: number | null; oppositeCallHitRate?: number | null };
   ruleText: string;
   minConfidence: number;
   coverage: { minConfidence: number; kept: number; total: number; coveragePct: number | null };
@@ -110,7 +110,7 @@ export default function TrackRecordPage() {
           <section className="grid grid-cols-2 gap-3 md:grid-cols-4">
             {[
               { label: "Directional hit rate", value: fmtPct(data.directionalRule?.hitRateDecided), sub: `${data.directionalRule?.hits ?? 0} hits · ${data.directionalRule?.misses ?? 0} misses · ${data.directionalRule?.flat ?? 0} flat (${data.directionalRule?.thresholdPct ?? 0.01}% rule)` },
-              { label: "Hits over all Bull/Bear calls", value: fmtPct(data.directionalRule?.hitRateAllCalls), sub: `flat calls counted as not-hit · ${data.directionalRule?.calls ?? 0} calls` },
+              { label: "Opposite call would score", value: fmtPct(data.directionalRule?.oppositeCallHitRate), sub: `baseline for this rule: BTC also moved ${data.directionalRule?.thresholdPct ?? 0.01}% the other way in 3h` },
               { label: "Neutral calls held", value: fmtPct(data.directionalRule?.neutralHitRate), sub: `${data.directionalRule?.neutralCalls ?? 0} neutral calls stayed in band 3h` },
               { label: "Strict 3h accuracy", value: fmtPct(data.accuracy), sub: `${data.scored.toLocaleString()} verified · baseline ${fmtPct(data.baselineAccuracy)}` },
             ].map((s) => (

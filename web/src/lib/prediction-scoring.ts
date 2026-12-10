@@ -8,9 +8,11 @@
  *    Moves inside the neutral band (+-1 % for the v3 model, +-0.5 % for older engines) count as NEUTRAL.
  *
  * 2. Directional rule (new, labelled in the UI): walk the 1-minute bars of the 3-hour window.
- *    - BULLISH / BEARISH call: HIT as soon as BTC moves DIRECTIONAL_THRESHOLD_PCT in the predicted
- *      direction, MISS as soon as it moves that much the opposite way, whichever happens first.
- *      If neither happens within 3 h the call is FLAT (no clear move), which is neither a hit nor a miss.
+ *    - BULLISH / BEARISH call: HIT the first time BTC moves DIRECTIONAL_THRESHOLD_PCT in the predicted
+ *      direction at any point in the 3 h (a move against it first does not fail it). After 3 h, a call
+ *      that never got there is a MISS if BTC moved that much the other way, otherwise FLAT.
+ *      `oppositeReached` records whether the opposite call would also have counted, so the UI can show
+ *      how often both directions are reached (the rule's baseline).
  *    - NEUTRAL call: MISS as soon as BTC leaves the neutral band, HIT if it stays inside for the full 3 h.
  *    The decision is made at the first touch, then the scan carries on to the end of the window so the
  *    best move in the predicted direction (and when it happened) keeps updating until the 3 h close.
@@ -21,6 +23,8 @@ export type Direction = 'BULLISH' | 'NEUTRAL' | 'BEARISH';
 export type DirectionalOutcome = 'HIT' | 'MISS' | 'FLAT';
 
 export const WINDOW_MINUTES = 180;
+/** bump when the directional rule changes so stored results are re-rated from real prices */
+export const DIRECTIONAL_RULE_VERSION = 'window-v2';
 // 0.01 %: any measurable move in the predicted direction settles the call (Roman's rule, 10 Dec 2026)
 export const DEFAULT_DIRECTIONAL_THRESHOLD_PCT = 0.01;
 export const V3_ENGINE = 'xgboost_v3_revised_dataset';
@@ -48,6 +52,8 @@ export type DirectionalResult = {
   bestMovePct: number | null; // furthest move in the predicted direction so far (positive = in favour)
   bestMoveMinutes: number | null;
   windowComplete: boolean;
+  /** the opposite call would also have counted as correct (BTC moved the threshold the other way too) */
+  oppositeReached: boolean;
 };
 
 /**
@@ -86,19 +92,16 @@ export function directionalOutcome(
       continue;
     }
     if (dir !== 'BULLISH' && dir !== 'BEARISH') continue;
+    // Window rule (Roman, 10 Dec 2026): a move against the call first does NOT fail it. The call is
+    // Correct the first time BTC moves the threshold in the predicted direction at any point in 3 h.
     const withMove = dir === 'BULLISH' ? up >= opts.thresholdPct : down <= -opts.thresholdPct;
-    const against = dir === 'BULLISH' ? down <= -opts.thresholdPct : up >= opts.thresholdPct;
-    if (withMove && against) {
-      // both levels inside one minute: the bar's close decides which side it ended on
-      const closeMove = pct(b.close);
-      const ok = dir === 'BULLISH' ? closeMove >= 0 : closeMove <= 0;
-      decide(ok ? 'HIT' : 'MISS', minutes);
-    } else if (withMove) decide('HIT', minutes);
-    else if (against) decide('MISS', minutes);
+    if (withMove) decide('HIT', minutes);
   }
+  const againstPct = dir === 'BULLISH' ? -maxDown : dir === 'BEARISH' ? maxUp : 0;
   if (!outcome && opts.windowComplete) {
     if (dir === 'NEUTRAL') decide('HIT', WINDOW_MINUTES);
-    else if (dir === 'BULLISH' || dir === 'BEARISH') decide('FLAT', WINDOW_MINUTES);
+    // never reached the predicted direction: Missed if it moved the other way, Flat if it barely moved
+    else if (dir === 'BULLISH' || dir === 'BEARISH') decide(againstPct >= opts.thresholdPct ? 'MISS' : 'FLAT', WINDOW_MINUTES);
   }
   const best =
     dir === 'BULLISH' ? { pct: r(maxUp), at: maxUpAt } :
@@ -113,6 +116,7 @@ export function directionalOutcome(
     bestMovePct: inWindow.length ? best.pct : null,
     bestMoveMinutes: inWindow.length ? best.at : null,
     windowComplete: opts.windowComplete,
+    oppositeReached: (dir === 'BULLISH' || dir === 'BEARISH') && againstPct >= opts.thresholdPct,
   };
 
   function decide(o: DirectionalOutcome, minutes: number) {
@@ -122,7 +126,7 @@ export function directionalOutcome(
 }
 
 export const DIRECTIONAL_RULE_TEXT = (thresholdPct: number) =>
-  `Directional rule: a Bullish/Bearish call is marked Correct as soon as BTC moves ${thresholdPct}% or more in the predicted direction within 3 hours, ` +
-  `and Missed if it moves ${thresholdPct}% the opposite way first. If neither happens it is Flat (not counted as a hit). ` +
-  `After the call is settled, the best move in the predicted direction keeps updating until the 3-hour window closes. ` +
-  `A Neutral call is a Hit only if BTC stays inside its neutral band for the full 3 hours. The strict 3-hour score is shown alongside.`;
+  `Directional rule: a Bullish/Bearish call is Correct the first time BTC moves ${thresholdPct}% or more in the predicted direction at any point within 3 hours, ` +
+  `even if it moved the other way first. It is Missed only if, after 3 hours, BTC never got there and moved ${thresholdPct}% the other way; otherwise Flat. ` +
+  `The best move in the predicted direction keeps updating until the 3-hour mark. A Neutral call is a Hit only if BTC stays inside its neutral band for 3 hours. ` +
+  `Because BTC usually moves ${thresholdPct}% both ways in 3 hours, the page also shows how often the opposite call would have counted, and the strict 3-hour score.`;

@@ -30,7 +30,7 @@ type Analytics = {
     ruleText?: string;
     firstPublishedAt?: string | null;
     lastPublishedAt?: string | null;
-    directionalRule?: { hits: number; misses: number; flat: number; calls: number; thresholdPct: number | null; hitRateDecided: number | null; hitRateAllCalls: number | null };
+    directionalRule?: { hits: number; misses: number; flat: number; calls: number; thresholdPct: number | null; hitRateDecided: number | null; hitRateAllCalls: number | null; oppositeCallHitRate?: number | null };
   };
 };
 
@@ -116,6 +116,7 @@ export default function AdminPerformancePanel() {
           <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
             {[
               ["Directional-rule hit rate", fmt(p.directionalRule?.hitRateDecided), `${p.directionalRule?.hits ?? 0} hit · ${p.directionalRule?.misses ?? 0} miss · ${p.directionalRule?.flat ?? 0} flat (${p.directionalRule?.thresholdPct ?? 0.01}%)`],
+              ["Opposite call would score", fmt(p.directionalRule?.oppositeCallHitRate), "baseline for the directional rule"],
               ["Verified predictions", p.scored.toLocaleString(), `${p.verified.toLocaleString()} outcomes stored`],
               ["Strict 3h accuracy", fmt(p.accuracy), "3-class direction at the 3h mark"],
               ["Majority baseline", fmt(p.baselineAccuracy), "always predict the commonest class"],

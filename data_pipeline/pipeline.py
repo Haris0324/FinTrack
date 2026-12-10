@@ -140,6 +140,8 @@ def verify_pending_predictions(collection, limit: int = 200):
             "directional_best_move_pct": best_pct,
             "directional_best_move_minutes": best_min,
             "directional_final": True,
+            "directional_rule": scoring.RULE_VERSION,
+            "directional_opposite_reached": scoring.opposite_reached(doc.get("predicted_direction"), p0, bars or wb, start_min, thr),
             "btc_3h_labelled": True,
             "prediction_verified": True,
             "verification_status": "VERIFIED",
