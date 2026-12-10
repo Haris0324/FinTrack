@@ -21,5 +21,9 @@
     "1": "NEUTRAL",
     "2": "BULLISH"
   },
-  "status": "trained_on_revised_event_dataset"
+  "status": "trained_on_revised_event_dataset",
+  "train_range": [
+    "2016-01-04 13:11:30+00:00",
+    "2024-07-07 23:50:20+00:00"
+  ]
 }
