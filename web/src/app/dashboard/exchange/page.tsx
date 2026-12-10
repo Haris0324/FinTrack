@@ -41,6 +41,8 @@ type OrderRow = {
   type: string;
   status: string;
   price: number | null;
+  stopPrice?: number | null;
+  orderListId?: number | null;
   origQty: number;
   executedQty: number;
   cummulativeQuoteQty: number;
@@ -61,6 +63,11 @@ type Preview = {
   estimatedNotional: number;
   quoteAsset: string;
   baseAsset: string;
+};
+type Pnl = {
+  markPrice: number; baseAsset: string; quoteAsset: string; trackedQty: number; avgCost: number | null; costBasis: number;
+  realizedPnl: number; unrealizedPnl: number | null; unrealizedPct: number | null; feesQuote: number; untrackedSellQty: number;
+  trades: Array<{ time: number; isBuyer: boolean; price: number; qty: number; quoteQty: number; realizedPnl: number | null }>;
 };
 type Signal = { title: string; predictedDirection: string; estimatedPriceChangePct: string; impact?: string } | null;
 
@@ -109,6 +116,11 @@ export default function ExchangeTradingPage() {
   const [signal, setSignal] = useState<Signal>(null);
   const [placing, setPlacing] = useState(false);
   const [cancelling, setCancelling] = useState<number | null>(null);
+  const [pnl, setPnl] = useState<Pnl | null>(null);
+  const [protQty, setProtQty] = useState("");
+  const [protTp, setProtTp] = useState("");
+  const [protSl, setProtSl] = useState("");
+  const [protecting, setProtecting] = useState(false);
 
   const active = useMemo(() => connections.find((c) => c.id === activeId) || null, [connections, activeId]);
   const env: Env = active?.environment || formEnv;
@@ -137,10 +149,12 @@ export default function ExchangeTradingPage() {
   const loadAccount = useCallback(async () => {
     if (!active) return;
     setRefreshing(true);
-    const [acc, ord] = await Promise.all([
+    const [acc, ord, pl] = await Promise.all([
       api(`/api/exchange/account?connectionId=${active.id}`),
       api(`/api/exchange/orders?connectionId=${active.id}&symbol=${symbol}`),
+      api<Pnl>(`/api/exchange/pnl?connectionId=${active.id}&symbol=${symbol}`),
     ]);
+    setPnl(pl.ok ? (pl.data as Pnl) : null);
     if (acc.ok) {
       setBalances(acc.data.balances);
       setAccountError(null);
@@ -244,6 +258,34 @@ export default function ExchangeTradingPage() {
     setCancelling(null);
     if (ok) toast.success(data.message || "Cancelled");
     else toast.error(data.error || "Cancel failed");
+    await loadAccount();
+  };
+
+  const handleProtect = async () => {
+    if (!active) return;
+    const q = Number(protQty);
+    const tpN = protTp ? Number(protTp) : null;
+    const slN = protSl ? Number(protSl) : null;
+    if (!(q > 0) || (!tpN && !slN)) return toast.error("Enter the BTC amount and a take-profit and/or stop-loss price.");
+    const ok = await confirmDialog({
+      title: `Set TP/SL on ${active.environment === "testnet" ? "Testnet" : "LIVE"} account?`,
+      message: `Sell ${q} BTC ${tpN ? `at ${tpN} (take-profit)` : ""}${tpN && slN ? " or " : ""}${slN ? `if the price falls to ${slN} (stop-loss)` : ""}. ${tpN && slN ? "When one fills, Binance cancels the other." : ""}`,
+      confirmLabel: "Place TP/SL",
+      tone: active.environment === "live" ? "danger" : "default",
+    });
+    if (!ok) return;
+    setProtecting(true);
+    const { ok: done, data } = await api(`/api/exchange/protect`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ connectionId: active.id, symbol, quantity: q, takeProfit: tpN, stopLoss: slN, confirm: true }),
+    });
+    setProtecting(false);
+    if (done) {
+      toast.success(data.message || "TP/SL placed");
+      setProtTp("");
+      setProtSl("");
+    } else toast.error(data.error || "Could not place TP/SL");
     await loadAccount();
   };
 
@@ -415,6 +457,68 @@ export default function ExchangeTradingPage() {
             )}
           </div>
 
+          {active && (
+            <div className="rounded-2xl border border-card-border bg-card p-5">
+              <h2 className="mb-3 text-sm font-bold text-foreground">Profit &amp; loss ({symbol})</h2>
+              {!pnl ? (
+                <p className="text-xs text-muted">PnL appears once the account has trades on {symbol}.</p>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {[
+                      { l: "Unrealized PnL", v: pnl.unrealizedPnl, sub: pnl.unrealizedPct !== null ? `${pnl.unrealizedPct >= 0 ? "+" : ""}${pnl.unrealizedPct.toFixed(2)}%` : "no tracked holding" },
+                      { l: "Realized PnL", v: pnl.realizedPnl, sub: `fees ${fmt(pnl.feesQuote)} ${pnl.quoteAsset}` },
+                      { l: "Avg. cost", v: null, raw: pnl.avgCost !== null ? fmt(pnl.avgCost) : "—", sub: `mark ${fmt(pnl.markPrice)}` },
+                      { l: "Holding (traded)", v: null, raw: `${fmt(pnl.trackedQty, 6)} ${pnl.baseAsset}`, sub: `cost ${fmt(pnl.costBasis)} ${pnl.quoteAsset}` },
+                    ].map((c) => (
+                      <div key={c.l} className="rounded-lg border border-card-border bg-background/60 p-2.5">
+                        <p className="text-[10px] font-bold uppercase text-muted">{c.l}</p>
+                        <p className={`text-sm font-bold ${c.v === null ? "text-foreground" : c.v >= 0 ? "text-success" : "text-danger"}`}>
+                          {c.v === null ? c.raw : `${c.v >= 0 ? "+" : ""}${fmt(c.v)} ${pnl.quoteAsset}`}
+                        </p>
+                        <p className="text-[10px] text-muted">{c.sub}</p>
+                      </div>
+                    ))}
+                  </div>
+                  {pnl.untrackedSellQty > 0 && (
+                    <p className="mt-2 text-[11px] text-muted">{fmt(pnl.untrackedSellQty, 6)} {pnl.baseAsset} was sold from the starting balance (no purchase price on record), so it is not counted in realized PnL.</p>
+                  )}
+                  {pnl.trades.length > 0 && (
+                    <div className="mt-3 overflow-x-auto">
+                      <table className="w-full min-w-[480px] whitespace-nowrap text-left text-xs">
+                        <thead className="text-[10px] uppercase text-muted"><tr><th className="py-1.5">Fill time</th><th>Side</th><th className="text-right">Qty</th><th className="text-right">Price</th><th className="text-right">Total</th><th className="text-right">Realized PnL</th></tr></thead>
+                        <tbody>
+                          {pnl.trades.slice(0, 15).map((t, i) => (
+                            <tr key={i} className="border-t border-card-border/60">
+                              <td className="py-1.5 text-muted">{new Date(t.time).toLocaleString()}</td>
+                              <td className={`font-bold ${t.isBuyer ? "text-success" : "text-danger"}`}>{t.isBuyer ? "BUY" : "SELL"}</td>
+                              <td className="text-right">{fmt(t.qty, 5)}</td>
+                              <td className="text-right">{fmt(t.price)}</td>
+                              <td className="text-right">{fmt(t.quoteQty)}</td>
+                              <td className={`text-right ${t.realizedPnl === null ? "text-muted" : t.realizedPnl >= 0 ? "text-success" : "text-danger"}`}>{t.realizedPnl === null ? "—" : `${t.realizedPnl >= 0 ? "+" : ""}${fmt(t.realizedPnl)}`}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </>
+              )}
+              <div className="mt-4 rounded-xl border border-card-border/70 bg-background/40 p-3">
+                <p className="text-xs font-bold text-foreground">Take-profit / stop-loss on BTC you hold</p>
+                <p className="mt-0.5 text-[11px] text-muted">Places a sell OCO on Binance: one order takes profit above the market, the other stops the loss below it. When one fills, the other is cancelled. Cancel it from Open orders to stop it.</p>
+                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]">
+                  <input value={protQty} onChange={(e) => setProtQty(e.target.value)} inputMode="decimal" placeholder={`BTC (free ${fmt(baseBal?.free ?? 0, 6)})`} className="rounded-lg border border-card-border bg-background px-3 py-2 text-xs text-foreground focus:border-primary focus:outline-none" />
+                  <input value={protTp} onChange={(e) => setProtTp(e.target.value)} inputMode="decimal" placeholder="Take-profit price" className="rounded-lg border border-card-border bg-background px-3 py-2 text-xs text-foreground focus:border-primary focus:outline-none" />
+                  <input value={protSl} onChange={(e) => setProtSl(e.target.value)} inputMode="decimal" placeholder="Stop-loss price" className="rounded-lg border border-card-border bg-background px-3 py-2 text-xs text-foreground focus:border-primary focus:outline-none" />
+                  <button type="button" disabled={protecting || liveBlocked} onClick={() => void handleProtect()} className="rounded-lg bg-primary px-4 py-2 text-xs font-bold text-white transition-all hover:brightness-110 disabled:opacity-50">
+                    {protecting ? <Loader2 className="mx-auto h-3.5 w-3.5 animate-spin" /> : "Set TP/SL"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="rounded-2xl border border-card-border bg-card p-5">
             <h2 className="mb-3 text-sm font-bold text-foreground">Open orders</h2>
             {openOrders.length === 0 ? (
@@ -424,7 +528,12 @@ export default function ExchangeTradingPage() {
                 {openOrders.map((o) => (
                   <div key={o.orderId} className="flex items-center justify-between rounded-lg border border-card-border bg-background/60 px-3 py-2 text-xs">
                     <span className={`font-bold ${o.side === "BUY" ? "text-success" : "text-danger"}`}>{o.side}</span>
-                    <span className="text-foreground">{o.type} {fmt(o.origQty, 5)} BTC @ {fmt(o.price)}</span>
+                    <span className="text-foreground">
+                      {o.type === "STOP_LOSS_LIMIT" ? "Stop-loss" : o.type === "LIMIT_MAKER" ? "Take-profit" : o.type} {fmt(o.origQty, 5)} BTC
+                      {o.stopPrice ? ` · trigger ${fmt(o.stopPrice)}` : ""} @ {fmt(o.price)}
+                      {o.orderListId !== null && o.orderListId !== undefined ? <span className="ml-1 rounded bg-primary/10 px-1 text-[10px] font-bold text-primary">OCO</span> : null}
+                    </span>
+                    {ticker && o.price ? <span className="text-muted">{(((o.stopPrice || o.price) - ticker.price) / ticker.price * 100).toFixed(2)}% away</span> : null}
                     <span className="text-muted">filled {fmt(o.executedQty, 5)}</span>
                     <button type="button" disabled={cancelling === o.orderId} onClick={() => void handleCancel(o)} className="inline-flex items-center gap-1 rounded-md border border-danger/30 px-2 py-1 font-semibold text-danger hover:bg-danger/10 disabled:opacity-50">
                       {cancelling === o.orderId ? <Loader2 className="h-3 w-3 animate-spin" /> : <X className="h-3 w-3" />} Cancel
