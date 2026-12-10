@@ -63,6 +63,8 @@ export default function HistoricalPatterns() {
   const [activeIndex, setActiveIndex] = useState(0);
   const [timelineMode, setTimelineMode] = useState<'price' | 'pct'>('price');
   const [dayFilter, setDayFilter] = useState<string>('all');
+  const PAGE = 12;
+  const [shown, setShown] = useState(PAGE);
 
   useEffect(() => {
     const fetchHistoryData = async () => {
@@ -418,7 +420,7 @@ export default function HistoricalPatterns() {
           {(data?.daysCovered?.length ?? 0) > 0 && (
             <div className="mb-4 flex flex-wrap gap-1.5" role="group" aria-label="Filter by day">
               {['all', ...(data?.daysCovered || [])].map((d) => (
-                <button key={d} type="button" onClick={() => setDayFilter(d)} aria-pressed={dayFilter === d}
+                <button key={d} type="button" onClick={() => { setDayFilter(d); setShown(PAGE); }} aria-pressed={dayFilter === d}
                   className={`rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors ${dayFilter === d ? 'border-primary bg-primary text-white' : 'border-card-border text-muted hover:text-foreground'}`}>
                   {d === 'all' ? `All (${allSimilar.length})` : new Date(`${d}T00:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })}
                 </button>
@@ -437,7 +439,7 @@ export default function HistoricalPatterns() {
                 No analysed events in this period yet.
               </div>
             ) : (
-              similarEventsList.map((event) => (
+              similarEventsList.slice(0, shown).map((event) => (
                 <div 
                   key={event._id} 
                   onClick={() => event.link && window.open(event.link, '_blank')}
@@ -498,6 +500,17 @@ export default function HistoricalPatterns() {
               ))
             )}
           </div>
+          {!loading && similarEventsList.length > 0 && (
+            <div className="mt-4 flex flex-col items-center gap-2">
+              <p className="text-[11px] text-muted">Showing {Math.min(shown, similarEventsList.length)} of {similarEventsList.length} events</p>
+              {shown < similarEventsList.length && (
+                <button type="button" onClick={() => setShown((n) => n + PAGE)}
+                  className="rounded-full border border-primary/40 bg-primary/10 px-5 py-2 text-xs font-bold text-primary transition-all hover:-translate-y-0.5 hover:bg-primary hover:text-white">
+                  Load more ({Math.min(PAGE, similarEventsList.length - shown)} more)
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Feature Cards at Bottom */}
