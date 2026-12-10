@@ -101,7 +101,7 @@ export function closePosition(p: Position, price: number, fraction = 1, maker = 
   const f = Math.min(1, Math.max(0, Number(fraction) || 0));
   if (!(f > 0)) throw new FuturesError('Choose how much of the position to close.');
   const qty = f >= 0.9999 ? p.qtyBtc : r8(p.qtyBtc * f);
-  const part = qty / p.qtyBtc;
+  const part = f >= 0.9999 ? 1 : f; // margin is released in the requested proportion
   const pnl = unrealizedPnl({ ...p, qtyBtc: qty }, price);
   const fee = qty * price * (maker ? FUT_MAKER_FEE : FUT_TAKER_FEE);
   const margin = p.marginUsd * part;
