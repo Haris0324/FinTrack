@@ -497,7 +497,7 @@ export default function PaperTradingPage() {
                           <span>Margin <strong className="block text-foreground">{usd(p.marginUsd)}</strong></span>
                           <span>TP <strong className="block text-success">{p.takeProfit ? usd(p.takeProfit) : "—"}</strong></span>
                           <span>SL <strong className="block text-danger">{p.stopLoss ? usd(p.stopLoss) : "—"}</strong></span>
-                          <span>Fees so far <strong className="block text-foreground">{pnlStr(p.realizedPnlUsd)}</strong></span>
+                          <span>Realized (incl. fees) <strong className="block text-foreground">{pnlStr(p.realizedPnlUsd)}</strong></span>
                         </div>
                         {editing?.id === p._id ? (
                           <div className="mt-3 grid grid-cols-[1fr_1fr_auto_auto] items-end gap-2">
