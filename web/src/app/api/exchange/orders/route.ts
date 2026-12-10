@@ -35,6 +35,8 @@ function summarize(o: any) {
     type: o.type,
     status: o.status,
     price: Number(o.price) || null,
+    stopPrice: Number(o.stopPrice) || null,
+    orderListId: typeof o.orderListId === 'number' && o.orderListId >= 0 ? o.orderListId : null,
     origQty: Number(o.origQty),
     executedQty: Number(o.executedQty),
     cummulativeQuoteQty: Number(o.cummulativeQuoteQty),

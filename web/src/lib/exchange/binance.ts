@@ -305,6 +305,75 @@ export async function recentOrders(env: ExchangeEnvironment, creds: Credentials,
   return signed(env, creds, 'GET', '/api/v3/allOrders', { symbol, limit });
 }
 
+/** Account trade list (fills) for one symbol, newest last. */
+export async function myTrades(env: ExchangeEnvironment, creds: Credentials, symbol: SupportedSymbol, limit = 500) {
+  const rows = await signed(env, creds, 'GET', '/api/v3/myTrades', { symbol, limit });
+  return (rows || []).map((r: any) => ({
+    id: r.id,
+    orderId: r.orderId,
+    time: Number(r.time),
+    isBuyer: Boolean(r.isBuyer),
+    price: Number(r.price),
+    qty: Number(r.qty),
+    quoteQty: Number(r.quoteQty),
+    commission: Number(r.commission),
+    commissionAsset: String(r.commissionAsset),
+  }));
+}
+
+/**
+ * Protect a holding: SELL OCO = take-profit (LIMIT_MAKER above the market) + stop-loss (STOP_LOSS_LIMIT below).
+ * Filling or cancelling one leg cancels the other, like the exchange app's TP/SL. Either leg may be omitted,
+ * in which case a single TAKE_PROFIT-style limit sell or a STOP_LOSS_LIMIT sell is placed instead.
+ */
+export type ProtectInput = {
+  symbol: SupportedSymbol;
+  quantity: string;
+  takeProfit?: string;
+  stopPrice?: string;
+  stopLimit?: string; // limit price of the stop leg (a little below the stop so it fills in a fast fall)
+  clientId: string;
+};
+
+export function protectRequest(p: ProtectInput): { path: string; params: Record<string, string> } {
+  if (p.takeProfit && p.stopPrice) {
+    return {
+      path: '/api/v3/orderList/oco',
+      params: {
+        symbol: p.symbol,
+        side: 'SELL',
+        quantity: p.quantity,
+        aboveType: 'LIMIT_MAKER',
+        abovePrice: p.takeProfit,
+        belowType: 'STOP_LOSS_LIMIT',
+        belowStopPrice: p.stopPrice,
+        belowPrice: p.stopLimit || p.stopPrice,
+        belowTimeInForce: 'GTC',
+        listClientOrderId: p.clientId,
+        newOrderRespType: 'FULL',
+      },
+    };
+  }
+  if (p.stopPrice) {
+    return {
+      path: '/api/v3/order',
+      params: {
+        symbol: p.symbol, side: 'SELL', type: 'STOP_LOSS_LIMIT', quantity: p.quantity, stopPrice: p.stopPrice,
+        price: p.stopLimit || p.stopPrice, timeInForce: 'GTC', newClientOrderId: p.clientId, newOrderRespType: 'FULL',
+      },
+    };
+  }
+  return {
+    path: '/api/v3/order',
+    params: { symbol: p.symbol, side: 'SELL', type: 'LIMIT_MAKER', quantity: p.quantity, price: p.takeProfit || '', newClientOrderId: p.clientId, newOrderRespType: 'FULL' },
+  };
+}
+
+export async function placeProtect(env: ExchangeEnvironment, creds: Credentials, p: ProtectInput) {
+  const { path, params } = protectRequest(p);
+  return signed(env, creds, 'POST', path, params);
+}
+
 export function averageFillPrice(order: any): number | null {
   const qty = Number(order?.executedQty || 0);
   const quote = Number(order?.cummulativeQuoteQty || 0);
