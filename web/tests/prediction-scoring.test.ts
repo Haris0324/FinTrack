@@ -60,3 +60,24 @@ test('strict 3h rule and bands are unchanged', () => {
   assert.equal(neutralBandPct('xgboost_v3_revised_dataset'), 1);
   assert.equal(neutralBandPct('old'), 0.5);
 });
+
+test('0.01% rule: a tiny move in the predicted direction is already correct', () => {
+  const tiny = { ...opts, thresholdPct: 0.01 };
+  const r = directionalOutcome('BULLISH', P0, bars([[2, 0, 0.012, 0.01]]), START, { ...tiny, windowComplete: false });
+  assert.equal(r.outcome, 'HIT');
+  assert.equal(r.minutes, 2);
+  assert.equal(directionalOutcome('BEARISH', P0, bars([[1, -0.011, 0, -0.01]]), START, tiny).outcome, 'HIT');
+  assert.equal(directionalOutcome('BEARISH', P0, bars([[1, 0, 0.02, 0.02]]), START, tiny).outcome, 'MISS');
+});
+
+test('best move keeps updating after the call is settled, until the 3h close', () => {
+  const tiny = { ...opts, thresholdPct: 0.01 };
+  const r = directionalOutcome('BULLISH', P0, bars([[1, 0, 0.05, 0.04], [60, -0.5, 0.2, 0], [150, 0, 1.25, 1.1], [200, 0, 9, 9]]), START, tiny);
+  assert.equal(r.outcome, 'HIT');
+  assert.equal(r.minutes, 1);
+  assert.equal(r.bestMovePct, 1.25);
+  assert.equal(r.bestMoveMinutes, 150);
+  const bear = directionalOutcome('BEARISH', P0, bars([[1, -0.05, 0, -0.04], [90, -2.5, 0, -2]]), START, tiny);
+  assert.equal(bear.bestMovePct, 2.5);
+  assert.equal(bear.bestMoveMinutes, 90);
+});

@@ -24,7 +24,9 @@ def main():
     col = db["prediction_outcomes"]
     thr = scoring.threshold_pct()
     done = skipped = 0
-    for o in col.find({"directionalOutcome": {"$exists": False}, "publishedAt": {"$ne": None}}):
+    for o in col.find({"publishedAt": {"$ne": None}, "$or": [{"directionalOutcome": {"$exists": False}},
+                                                     {"directionalThresholdPct": {"$ne": thr}},
+                                                     {"bestMovePct": {"$exists": False}}]}):
         pub = o["publishedAt"]
         if pub.tzinfo is None:
             pub = pub.replace(tzinfo=timezone.utc)
@@ -36,11 +38,13 @@ def main():
             continue
         out, mins = scoring.directional_outcome(o.get("predicted"), b0[1], bars, start, thr, band_for(o.get("engine")),
                                                 window_complete=len(bars) >= scoring.WINDOW_MINUTES - 5)
+        best = scoring.best_move(o.get("predicted"), b0[1], bars, start)
         if not out:
             skipped += 1
             continue
         col.update_one({"_id": o["_id"]}, {"$set": {"directionalOutcome": out, "directionalThresholdPct": thr,
                                                      "directionalMinutes": mins,
+                                                     "bestMovePct": best[0], "bestMoveMinutes": best[1],
                                                      "directionalPriceSource": btc_prices.last_source["name"]}})
         done += 1
     print(f"directional backfill: {done} rows rated, {skipped} skipped (no price data)")

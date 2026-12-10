@@ -86,7 +86,13 @@ export async function verifyDuePredictions(db: Db, { limit = 12, budgetMs = 8000
     .find({
       predicted_direction: { $exists: true },
       published_at: { $lte: new Date(now - 5 * 60000), $gte: new Date(now - 7 * 86400000) },
-      $or: [{ btc_3h_labelled: { $ne: true } }, { directional_outcome: { $exists: false } }],
+      $or: [
+        { btc_3h_labelled: { $ne: true } },
+        { directional_outcome: { $exists: false } },
+        // keep the best move updating until the 3-hour window has closed
+        { directional_final: { $ne: true } },
+        { directional_threshold_pct: { $ne: directionalThresholdPct() } },
+      ],
     })
     .sort({ published_at: 1 })
     .limit(limit)
@@ -111,19 +117,27 @@ export async function verifyDuePredictions(db: Db, { limit = 12, budgetMs = 8000
     const band = neutralBandPct(doc.prediction_engine);
     const set: Record<string, unknown> = {};
 
-    if (!doc.directional_outcome) {
+    if (doc.directional_final !== true || doc.directional_threshold_pct !== threshold || !doc.directional_outcome) {
       const d = directionalOutcome(doc.predicted_direction, p0, bars, startMin, { thresholdPct: threshold, neutralBandPct: band, windowComplete });
+      Object.assign(set, {
+        directional_max_up_pct: d.maxUpPct,
+        directional_max_down_pct: d.maxDownPct,
+        directional_best_move_pct: d.bestMovePct,
+        directional_best_move_minutes: d.bestMoveMinutes,
+        directional_final: windowComplete,
+        directional_checked_at: new Date(),
+      });
       if (d.outcome) {
         Object.assign(set, {
           directional_outcome: d.outcome,
           directional_minutes: d.minutes,
           directional_threshold_pct: threshold,
-          directional_max_up_pct: d.maxUpPct,
-          directional_max_down_pct: d.maxDownPct,
           directional_price_source: source,
-          directional_decided_at: new Date(),
         });
-        directionalDone++;
+        if (doc.directional_outcome !== d.outcome) {
+          set.directional_decided_at = new Date();
+          directionalDone++;
+        }
       }
     }
 
@@ -170,6 +184,8 @@ export async function verifyDuePredictions(db: Db, { limit = 12, budgetMs = 8000
             directionalOutcome: merged.directional_outcome ?? null,
             directionalThresholdPct: merged.directional_threshold_pct ?? null,
             directionalMinutes: merged.directional_minutes ?? null,
+            bestMovePct: merged.directional_best_move_pct ?? null,
+            bestMoveMinutes: merged.directional_best_move_minutes ?? null,
             // kept so Historical Patterns can show the past week after the 48 h news clean-up
             link: doc.link || null,
             relevance: doc.relevance || doc.relevance_category || null,
@@ -186,15 +202,22 @@ export async function verifyDuePredictions(db: Db, { limit = 12, budgetMs = 8000
 }
 
 /**
- * Track-record rows verified before the directional rule existed: compute their directional outcome
- * from the real 1-minute prices of their own 3-hour window. Only adds the new fields; the stored
+ * Track-record rows verified before the current directional rule (or before best-move tracking):
+ * compute their directional outcome from the real 1-minute prices of their own 3-hour window. Only adds the new fields; the stored
  * prediction, the strict 3-hour result and every price stay exactly as they were.
  */
 export async function backfillDirectional(db: Db, { limit = 20, budgetMs = 8000 } = {}) {
   const started = Date.now();
   const col = db.collection('prediction_outcomes');
   const rows = (await col
-    .find({ directionalOutcome: { $exists: false }, publishedAt: { $ne: null } })
+    .find({
+      publishedAt: { $ne: null },
+      $or: [
+        { directionalOutcome: { $exists: false } },
+        { directionalThresholdPct: { $ne: directionalThresholdPct() } },
+        { bestMovePct: { $exists: false } },
+      ],
+    })
     .sort({ publishedAt: -1 })
     .limit(limit)
     .toArray()) as any[];
@@ -217,7 +240,16 @@ export async function backfillDirectional(db: Db, { limit = 20, budgetMs = 8000 
     if (!d.outcome) continue;
     await col.updateOne(
       { _id: o._id },
-      { $set: { directionalOutcome: d.outcome, directionalThresholdPct: threshold, directionalMinutes: d.minutes, directionalPriceSource: got.source } }
+      {
+        $set: {
+          directionalOutcome: d.outcome,
+          directionalThresholdPct: threshold,
+          directionalMinutes: d.minutes,
+          directionalPriceSource: got.source,
+          bestMovePct: d.bestMovePct,
+          bestMoveMinutes: d.bestMoveMinutes,
+        },
+      }
     );
     done++;
   }

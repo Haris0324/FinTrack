@@ -12,6 +12,8 @@
  *      direction, MISS as soon as it moves that much the opposite way, whichever happens first.
  *      If neither happens within 3 h the call is FLAT (no clear move), which is neither a hit nor a miss.
  *    - NEUTRAL call: MISS as soon as BTC leaves the neutral band, HIT if it stays inside for the full 3 h.
+ *    The decision is made at the first touch, then the scan carries on to the end of the window so the
+ *    best move in the predicted direction (and when it happened) keeps updating until the 3 h close.
  */
 
 export type Bar = { t: number; open: number; high: number; low: number; close: number }; // t = epoch minute
@@ -19,7 +21,8 @@ export type Direction = 'BULLISH' | 'NEUTRAL' | 'BEARISH';
 export type DirectionalOutcome = 'HIT' | 'MISS' | 'FLAT';
 
 export const WINDOW_MINUTES = 180;
-export const DEFAULT_DIRECTIONAL_THRESHOLD_PCT = 0.3;
+// 0.01 %: any measurable move in the predicted direction settles the call (Roman's rule, 10 Dec 2026)
+export const DEFAULT_DIRECTIONAL_THRESHOLD_PCT = 0.01;
 export const V3_ENGINE = 'xgboost_v3_revised_dataset';
 
 export function neutralBandPct(engine?: string | null): number {
@@ -42,6 +45,9 @@ export type DirectionalResult = {
   minutes: number | null; // minutes after publication when it was decided
   maxUpPct: number;
   maxDownPct: number;
+  bestMovePct: number | null; // furthest move in the predicted direction so far (positive = in favour)
+  bestMoveMinutes: number | null;
+  windowComplete: boolean;
 };
 
 /**
@@ -62,16 +68,21 @@ export function directionalOutcome(
     .sort((a, b) => a.t - b.t);
   let maxUp = 0;
   let maxDown = 0;
+  let maxUpAt: number | null = null;
+  let maxDownAt: number | null = null;
+  let outcome: DirectionalOutcome | null = null;
+  let decidedAt: number | null = null;
   const pct = (p: number) => ((p - p0) / p0) * 100;
   const r = (v: number) => Math.round(v * 10000) / 10000;
   for (const b of inWindow) {
     const up = pct(b.high);
     const down = pct(b.low);
-    maxUp = Math.max(maxUp, up);
-    maxDown = Math.min(maxDown, down);
     const minutes = b.t - startMin;
+    if (up > maxUp) { maxUp = up; maxUpAt = minutes; }
+    if (down < maxDown) { maxDown = down; maxDownAt = minutes; }
+    if (outcome) continue; // already decided: keep scanning only for the best move
     if (dir === 'NEUTRAL') {
-      if (up > opts.neutralBandPct || down < -opts.neutralBandPct) return done('MISS', minutes);
+      if (up > opts.neutralBandPct || down < -opts.neutralBandPct) decide('MISS', minutes);
       continue;
     }
     if (dir !== 'BULLISH' && dir !== 'BEARISH') continue;
@@ -81,22 +92,37 @@ export function directionalOutcome(
       // both levels inside one minute: the bar's close decides which side it ended on
       const closeMove = pct(b.close);
       const ok = dir === 'BULLISH' ? closeMove >= 0 : closeMove <= 0;
-      return done(ok ? 'HIT' : 'MISS', minutes);
-    }
-    if (withMove) return done('HIT', minutes);
-    if (against) return done('MISS', minutes);
+      decide(ok ? 'HIT' : 'MISS', minutes);
+    } else if (withMove) decide('HIT', minutes);
+    else if (against) decide('MISS', minutes);
   }
-  if (!opts.windowComplete) return { outcome: null, minutes: null, maxUpPct: r(maxUp), maxDownPct: r(maxDown) };
-  if (dir === 'NEUTRAL') return { outcome: 'HIT', minutes: WINDOW_MINUTES, maxUpPct: r(maxUp), maxDownPct: r(maxDown) };
-  if (dir === 'BULLISH' || dir === 'BEARISH') return { outcome: 'FLAT', minutes: WINDOW_MINUTES, maxUpPct: r(maxUp), maxDownPct: r(maxDown) };
-  return { outcome: null, minutes: null, maxUpPct: r(maxUp), maxDownPct: r(maxDown) };
+  if (!outcome && opts.windowComplete) {
+    if (dir === 'NEUTRAL') decide('HIT', WINDOW_MINUTES);
+    else if (dir === 'BULLISH' || dir === 'BEARISH') decide('FLAT', WINDOW_MINUTES);
+  }
+  const best =
+    dir === 'BULLISH' ? { pct: r(maxUp), at: maxUpAt } :
+    dir === 'BEARISH' ? { pct: r(-maxDown), at: maxDownAt } :
+    dir === 'NEUTRAL' ? { pct: r(Math.max(maxUp, -maxDown)), at: maxUp >= -maxDown ? maxUpAt : maxDownAt } :
+    { pct: null, at: null };
+  return {
+    outcome,
+    minutes: decidedAt,
+    maxUpPct: r(maxUp),
+    maxDownPct: r(maxDown),
+    bestMovePct: inWindow.length ? best.pct : null,
+    bestMoveMinutes: inWindow.length ? best.at : null,
+    windowComplete: opts.windowComplete,
+  };
 
-  function done(outcome: DirectionalOutcome, minutes: number): DirectionalResult {
-    return { outcome, minutes, maxUpPct: r(maxUp), maxDownPct: r(maxDown) };
+  function decide(o: DirectionalOutcome, minutes: number) {
+    outcome = o;
+    decidedAt = minutes;
   }
 }
 
 export const DIRECTIONAL_RULE_TEXT = (thresholdPct: number) =>
-  `Directional rule: a Bullish/Bearish call is a Hit as soon as BTC moves ${thresholdPct}% in the predicted direction within 3 hours, ` +
-  `and a Miss if it moves ${thresholdPct}% the opposite way first. If neither happens it is Flat (not counted as a hit). ` +
-  `A Neutral call is a Hit only if BTC stays inside its neutral band for the full 3 hours.`;
+  `Directional rule: a Bullish/Bearish call is marked Correct as soon as BTC moves ${thresholdPct}% or more in the predicted direction within 3 hours, ` +
+  `and Missed if it moves ${thresholdPct}% the opposite way first. If neither happens it is Flat (not counted as a hit). ` +
+  `After the call is settled, the best move in the predicted direction keeps updating until the 3-hour window closes. ` +
+  `A Neutral call is a Hit only if BTC stays inside its neutral band for the full 3 hours. The strict 3-hour score is shown alongside.`;

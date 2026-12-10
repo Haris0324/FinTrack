@@ -21,6 +21,8 @@ export type Outcome = {
   directionalOutcome?: 'HIT' | 'MISS' | 'FLAT' | null;
   directionalThresholdPct?: number | null;
   directionalMinutes?: number | null;
+  bestMovePct?: number | null;
+  bestMoveMinutes?: number | null;
 };
 
 const DIRS = ['BULLISH', 'NEUTRAL', 'BEARISH'] as const;
@@ -48,7 +50,7 @@ export async function loadOutcomes(db: Db, days: number): Promise<Outcome[]> {
   const fromNews = (await db
     .collection('news')
     .find({ prediction_verified: true, published_at: { $gte: since } })
-    .project({ directional_outcome: 1, directional_threshold_pct: 1, directional_minutes: 1, title: 1, source: 1, impact: 1, sentiment: 1, score: 1, direction_probabilities: 1, predicted_direction: 1, actual_direction_3h: 1, actual_return_3h_pct: 1, prediction_correct_3h: 1, published_at: 1, verified_at: 1 })
+    .project({ directional_outcome: 1, directional_threshold_pct: 1, directional_minutes: 1, directional_best_move_pct: 1, directional_best_move_minutes: 1, title: 1, source: 1, impact: 1, sentiment: 1, score: 1, direction_probabilities: 1, predicted_direction: 1, actual_direction_3h: 1, actual_return_3h_pct: 1, prediction_correct_3h: 1, published_at: 1, verified_at: 1 })
     .limit(5000)
     .toArray()) as any[];
   const extra: Outcome[] = fromNews
@@ -69,6 +71,8 @@ export async function loadOutcomes(db: Db, days: number): Promise<Outcome[]> {
       directionalOutcome: n.directional_outcome || null,
       directionalThresholdPct: n.directional_threshold_pct ?? null,
       directionalMinutes: n.directional_minutes ?? null,
+      bestMovePct: n.directional_best_move_pct ?? null,
+      bestMoveMinutes: n.directional_best_move_minutes ?? null,
     }));
   return [
     ...stored.map((o) => ({ ...o, articleId: String(o.articleId), return3hPct: Number(o.return3hPct) })),
@@ -205,6 +209,8 @@ export function summarizeOutcomes(outcomes: Outcome[]) {
       publishedAt: o.publishedAt || null,
       directionalOutcome: o.directionalOutcome || null,
       directionalMinutes: o.directionalMinutes ?? null,
+      bestMovePct: o.bestMovePct ?? null,
+      bestMoveMinutes: o.bestMoveMinutes ?? null,
     })),
   };
 }

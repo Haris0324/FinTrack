@@ -114,12 +114,14 @@ def verify_pending_predictions(collection, limit: int = 200):
         ret = round((p3 - p0) / p0 * 100, 4)
         band = neutral_band_pct(doc.get("prediction_engine"))
         thr = scoring.threshold_pct()
+        wb = []
         d_out, d_min = scoring.directional_outcome(doc.get("predicted_direction"), p0, bars, start_min, thr, band,
                                                    window_complete=bool(bars))
         if d_out is None and not bars:  # old article: page the window from the source
             wb = btc_prices.bars_range(start_min, start_min + scoring.WINDOW_MINUTES)
             d_out, d_min = scoring.directional_outcome(doc.get("predicted_direction"), p0, wb, start_min, thr, band,
                                                        window_complete=len(wb) > 0)
+        best_pct, best_min = scoring.best_move(doc.get("predicted_direction"), p0, bars or wb, start_min)
         actual = "BULLISH" if ret > band else ("BEARISH" if ret < -band else "NEUTRAL")
         predicted = doc.get("predicted_direction")
         collection.update_one({"_id": doc["_id"]}, {"$set": {
@@ -135,6 +137,9 @@ def verify_pending_predictions(collection, limit: int = 200):
             "directional_outcome": d_out,
             "directional_minutes": d_min,
             "directional_threshold_pct": thr,
+            "directional_best_move_pct": best_pct,
+            "directional_best_move_minutes": best_min,
+            "directional_final": True,
             "btc_3h_labelled": True,
             "prediction_verified": True,
             "verification_status": "VERIFIED",
@@ -143,7 +148,7 @@ def verify_pending_predictions(collection, limit: int = 200):
         try:
             import notifier
             notifier.record_prediction_outcome(collection.database, doc, actual, ret,
-                                               directional=(d_out, thr, d_min))
+                                               directional=(d_out, thr, d_min, best_pct, best_min))
         except Exception:
             pass
         verified += 1

@@ -26,6 +26,15 @@ class DirectionalRule(unittest.TestCase):
     def test_bullish_miss_first(self):
         self.assertEqual(self.run_rule("BULLISH", [bar(5, -0.31, 0.1, -0.2), bar(30, 0, 2, 1.8)]), ("MISS", 5))
 
+    def test_tiny_move_counts_with_default_threshold(self):
+        r = scoring.directional_outcome("BULLISH", P0, [bar(2, 0, 0.012, 0.01)], START, scoring.DEFAULT_THRESHOLD_PCT, 1.0, False)
+        self.assertEqual(r, ("HIT", 2))
+
+    def test_best_move_tracks_whole_window(self):
+        bars = [bar(1, 0, 0.05, 0.04), bar(60, -0.5, 0.2, 0), bar(150, 0, 1.25, 1.1), bar(200, 0, 9, 9)]
+        self.assertEqual(scoring.best_move("BULLISH", P0, bars, START), (1.25, 150))
+        self.assertEqual(scoring.best_move("BEARISH", P0, [bar(90, -2.5, 0, -2)], START), (2.5, 90))
+
     def test_flat_is_not_a_hit(self):
         self.assertEqual(self.run_rule("BEARISH", [bar(0, -0.1, 0.1, 0)])[0], "FLAT")
 
