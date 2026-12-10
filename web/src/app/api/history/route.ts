@@ -45,8 +45,11 @@ export async function GET() {
     const similarEventsToday = newsWithSimilarity.filter((n: any) => new Date(n.published_at || n.scraped_at || n.createdAt) >= twentyFourHoursAgo).length;
 
     // training-data coverage, from the model metadata the trainer writes
-    const start = modelMetadata?.train_start || modelMetadata?.data_start || null;
-    const endDate = modelMetadata?.train_end || modelMetadata?.data_end || null;
+    // the trainer writes train_range / test_range as [first, last] timestamps
+    const first = (v: unknown) => (Array.isArray(v) ? v[0] : null);
+    const last = (v: unknown) => (Array.isArray(v) ? v[v.length - 1] : null);
+    const start = modelMetadata?.train_start || modelMetadata?.data_start || first(modelMetadata?.train_range) || first(modelMetadata?.test_range) || null;
+    const endDate = modelMetadata?.train_end || modelMetadata?.data_end || last(modelMetadata?.test_range) || last(modelMetadata?.train_range) || null;
     const dataCoverage = start
       ? `${String(start).slice(0, 10)} → ${endDate ? String(endDate).slice(0, 10) : 'now'}`
       : null;

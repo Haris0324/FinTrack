@@ -3,6 +3,7 @@ import "./globals.css";
 import NextAuthProvider from "@/components/providers/SessionProvider";
 import { ThemeProvider } from "@/components/providers/ThemeProvider";
 import { Toaster } from "react-hot-toast";
+import { ConfirmHost } from "@/components/ui/ConfirmDialog";
 
 export const metadata: Metadata = {
   title: "FinTrack - AI-Powered Bitcoin News Analysis",
@@ -66,6 +67,7 @@ export default function RootLayout({
                 },
               }}
             />
+            <ConfirmHost />
             {children}
           </NextAuthProvider>
         </ThemeProvider>

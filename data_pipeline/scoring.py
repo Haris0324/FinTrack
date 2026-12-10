@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 
 WINDOW_MINUTES = 180
-DEFAULT_THRESHOLD_PCT = 0.3
+DEFAULT_THRESHOLD_PCT = 0.01  # any measurable move in the predicted direction settles the call
 
 
 def threshold_pct() -> float:
@@ -53,3 +53,20 @@ def directional_outcome(predicted, p0: float, bars, start_min: int, threshold: f
     if d in ("BULLISH", "BEARISH"):
         return "FLAT", WINDOW_MINUTES
     return None, None
+
+
+def best_move(predicted, p0: float, bars, start_min: int):
+    """Furthest move in the predicted direction inside the 3-hour window: (pct, minutes) or (None, None).
+    Keeps updating after the call is settled, so the track record shows the best level BTC reached."""
+    d = str(predicted or "").upper()
+    window = [b for b in bars if start_min <= b[0] < start_min + WINDOW_MINUTES]
+    if not window or d not in ("BULLISH", "BEARISH", "NEUTRAL"):
+        return None, None
+    best, at = 0.0, None
+    for b in sorted(window, key=lambda b: b[0]):
+        up = (b[2] - p0) / p0 * 100
+        down = (p0 - b[3]) / p0 * 100
+        move = up if d == "BULLISH" else down if d == "BEARISH" else max(up, down)
+        if move > best:
+            best, at = move, b[0] - start_min
+    return round(best, 4), at

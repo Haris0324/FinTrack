@@ -20,7 +20,7 @@ type Summary = {
   directionalSignals: number;
   directionalHitRate: number | null;
   avgSignalReturn3hPct: number | null;
-  recent: Array<{ title: string; source: string; predicted: string | null; actual: string; return3hPct: number; correct: boolean | null; confidence: number | null; verifiedAt: string | null; publishedAt: string | null; directionalOutcome: "HIT" | "MISS" | "FLAT" | null; directionalMinutes: number | null }>;
+  recent: Array<{ title: string; source: string; predicted: string | null; actual: string; return3hPct: number; correct: boolean | null; confidence: number | null; verifiedAt: string | null; publishedAt: string | null; directionalOutcome: "HIT" | "MISS" | "FLAT" | null; directionalMinutes: number | null; bestMovePct?: number | null; bestMoveMinutes?: number | null }>;
   directionalRule: { rated: number; thresholdPct: number | null; calls: number; hits: number; misses: number; flat: number; hitRateDecided: number | null; hitRateAllCalls: number | null; neutralCalls: number; neutralHitRate: number | null; overallHitRate: number | null };
   ruleText: string;
   minConfidence: number;
@@ -109,7 +109,7 @@ export default function TrackRecordPage() {
 
           <section className="grid grid-cols-2 gap-3 md:grid-cols-4">
             {[
-              { label: "Directional hit rate", value: fmtPct(data.directionalRule?.hitRateDecided), sub: `${data.directionalRule?.hits ?? 0} hits · ${data.directionalRule?.misses ?? 0} misses · ${data.directionalRule?.flat ?? 0} flat (${data.directionalRule?.thresholdPct ?? 0.3}% rule)` },
+              { label: "Directional hit rate", value: fmtPct(data.directionalRule?.hitRateDecided), sub: `${data.directionalRule?.hits ?? 0} hits · ${data.directionalRule?.misses ?? 0} misses · ${data.directionalRule?.flat ?? 0} flat (${data.directionalRule?.thresholdPct ?? 0.01}% rule)` },
               { label: "Hits over all Bull/Bear calls", value: fmtPct(data.directionalRule?.hitRateAllCalls), sub: `flat calls counted as not-hit · ${data.directionalRule?.calls ?? 0} calls` },
               { label: "Neutral calls held", value: fmtPct(data.directionalRule?.neutralHitRate), sub: `${data.directionalRule?.neutralCalls ?? 0} neutral calls stayed in band 3h` },
               { label: "Strict 3h accuracy", value: fmtPct(data.accuracy), sub: `${data.scored.toLocaleString()} verified · baseline ${fmtPct(data.baselineAccuracy)}` },
@@ -256,6 +256,9 @@ export default function TrackRecordPage() {
                         <span className="inline-flex items-center gap-1 font-semibold text-danger"><XCircle className="h-3.5 w-3.5" /> Miss</span>
                       ) : r.directionalOutcome === "FLAT" ? (
                         <span className="font-semibold text-muted">Flat</span>
+                      ) : null}
+                      {typeof r.bestMovePct === "number" && r.predicted !== "NEUTRAL" ? (
+                        <span title="Furthest move in the predicted direction inside the 3-hour window">Best {r.bestMovePct.toFixed(2)}%{typeof r.bestMoveMinutes === "number" ? ` at ${r.bestMoveMinutes}m` : ""}</span>
                       ) : null}
                       <span title="Strict 3-hour rule">3h: {r.correct === true ? "✓" : r.correct === false ? "✗" : "—"}</span>
                     </span>

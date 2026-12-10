@@ -1,10 +1,15 @@
 import mongoose from 'mongoose';
 
-/** Open / closed limit and stop orders of the demo spot account. */
+/** Open / closed limit and stop orders of the demo account (spot, and futures limit opens). */
 const PaperOrderSchema = new mongoose.Schema(
   {
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
-    side: { type: String, enum: ['BUY', 'SELL'], required: true },
+    market: { type: String, enum: ['SPOT', 'FUTURES'], default: 'SPOT' },
+    side: { type: String, enum: ['BUY', 'SELL'], required: true }, // futures: BUY = open long, SELL = open short
+    leverage: { type: Number, default: null },
+    marginUsd: { type: Number, default: null },
+    takeProfit: { type: Number, default: null },
+    stopLoss: { type: Number, default: null },
     type: { type: String, enum: ['LIMIT', 'STOP'], required: true },
     qtyBtc: { type: Number, required: true },
     price: { type: Number, required: true }, // limit price or stop trigger

@@ -687,7 +687,9 @@ def record_prediction_outcome(db, doc: dict, actual: str, ret: float, directiona
                 "relevance": doc.get("relevance") or doc.get("relevance_category"),
                 "matchedPastEvent": doc.get("matched_past_event"),
                 **({"directionalOutcome": directional[0], "directionalThresholdPct": directional[1],
-                    "directionalMinutes": directional[2]} if directional and directional[0] else {}),
+                    "directionalMinutes": directional[2],
+                    **({"bestMovePct": directional[3], "bestMoveMinutes": directional[4]} if len(directional) > 4 else {})}
+                   if directional and directional[0] else {}),
             }},
             upsert=True,
         )

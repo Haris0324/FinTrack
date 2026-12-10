@@ -263,7 +263,10 @@ export default function Dashboard() {
       ? ` Strict 3-hour check: BTC ${Number(item.actual_return_3h_pct) >= 0 ? '+' : ''}${Number(item.actual_return_3h_pct).toFixed(2)}% at the 3-hour mark (${item.actual_direction_3h}, ±${typeof item.verification_band_pct === 'number' ? item.verification_band_pct : 0.5}% neutral band) - ${item.prediction_correct_3h ? 'matches' : 'does not match'} the prediction.`
       : '';
     if (item.directional_outcome) {
-      const thr = typeof item.directional_threshold_pct === 'number' ? item.directional_threshold_pct : 0.3;
+      const thr = typeof item.directional_threshold_pct === 'number' ? item.directional_threshold_pct : 0.01;
+      const best = typeof item.directional_best_move_pct === 'number' && direction !== 'NEUTRAL'
+        ? ` Best move so far in the predicted direction: ${item.directional_best_move_pct.toFixed(2)}%${typeof item.directional_best_move_minutes === 'number' ? ` (${item.directional_best_move_minutes} min after release)` : ''}${item.directional_final ? '' : ', still updating until the 3-hour mark'}.`
+        : '';
       const mins = typeof item.directional_minutes === 'number' ? item.directional_minutes : null;
       const initialPrice = Number(item.price_at_news_verified || item.price_at_news) || 0;
       const outcome = String(item.directional_outcome);
@@ -283,7 +286,7 @@ export default function Dashboard() {
         currentPrice: Number(item.btc_price_3h_after) || btcPrice || 0,
         actualPct: typeof item.actual_return_3h_pct === 'number' ? Number(item.actual_return_3h_pct) : 0,
         priceLabel: item.btc_price_3h_after ? 'BTC 3h after news' : 'Live BTC price',
-        explanation: `${what} ${ruleLine}${strictNote}${item.restored_from ? ' (Restored to the feed from the stored FinTrack record of this prediction after the 48-hour clean-up.)' : ''}`,
+        explanation: `${what}${best} ${ruleLine}${strictNote}${item.restored_from ? ' (Restored to the feed from the stored FinTrack record of this prediction after the 48-hour clean-up.)' : ''}`,
       };
     }
 

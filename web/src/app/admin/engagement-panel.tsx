@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/ui/ConfirmDialog";
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import toast from "react-hot-toast";
@@ -72,7 +73,7 @@ export default function AdminEngagementPanel() {
 
   const send = async (e: FormEvent) => {
     e.preventDefault();
-    if (severity === "critical" && !window.confirm("Critical announcements reach every active user, even those who disabled System Updates. Send?")) return;
+    if (severity === "critical" && !(await confirmDialog({ title: "Send a critical announcement?", message: "Critical announcements reach every active user, even those who turned off System Updates.", confirmLabel: "Send to everyone", tone: "danger" }))) return;
     setSending(true);
     try {
       const r = await fetch("/api/admin/announcements", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title, body, severity, channels }) });
