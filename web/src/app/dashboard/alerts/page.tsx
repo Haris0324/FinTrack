@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/ui/ConfirmDialog";
 
 import DashboardLayout from "@/components/layout/DashboardLayout";
 import {
@@ -493,8 +494,8 @@ export default function PredictionsAlerts() {
 
             <button
               type="button"
-              onClick={() => {
-                if (showConfig && prefsDirty && !window.confirm("You have unsaved alert settings. Close without saving?")) return;
+              onClick={async () => {
+                if (showConfig && prefsDirty && !(await confirmDialog({ title: "Discard changes?", message: "You have unsaved alert settings. Close without saving?", confirmLabel: "Discard", tone: "danger" }))) return;
                 setShowConfig(!showConfig);
               }}
               className="flex items-center gap-2 px-4 py-2 bg-orange-500 text-white text-xs font-bold rounded-xl hover:bg-orange-600 transition-colors shadow-lg shadow-orange-500/20 cursor-pointer"
@@ -603,7 +604,7 @@ export default function PredictionsAlerts() {
               </div>
               <button
                 type="button"
-                onClick={() => { if (prefsDirty && !window.confirm("You have unsaved alert settings. Close without saving?")) return; setShowConfig(false); }}
+                onClick={async () => { if (prefsDirty && !(await confirmDialog({ title: "Discard changes?", message: "You have unsaved alert settings. Close without saving?", confirmLabel: "Discard", tone: "danger" }))) return; setShowConfig(false); }}
                 className="p-1.5 hover:bg-card-border/50 rounded-lg transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4 text-muted" />

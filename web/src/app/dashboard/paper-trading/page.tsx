@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/ui/ConfirmDialog";
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
@@ -92,7 +93,7 @@ export default function PaperTradingPage() {
   };
 
   const reset = async () => {
-    if (!window.confirm("Reset the demo account to 10,000 USDT + 0.1 BTC and delete its orders and history?")) return;
+    if (!(await confirmDialog({ title: "Reset demo account?", message: "The demo wallet goes back to 10,000 USDT + 0.1 BTC, and all orders, positions and history are deleted.", confirmLabel: "Reset", tone: "danger" }))) return;
     await post({ action: "reset" });
   };
 

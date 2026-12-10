@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/ui/ConfirmDialog";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -188,7 +189,7 @@ export default function ExchangeTradingPage() {
   };
 
   const handleDisconnect = async (c: Connection) => {
-    if (!window.confirm(`Disconnect ${c.label} (key …${c.apiKeyHint})? The stored keys will be deleted from FinTrack.`)) return;
+    if (!(await confirmDialog({ title: `Disconnect ${c.label}?`, message: `The stored keys (…${c.apiKeyHint}) will be deleted from FinTrack.`, confirmLabel: "Disconnect", tone: "danger" }))) return;
     const { ok, data } = await api(`/api/exchange/connections?id=${c.id}`, { method: "DELETE" });
     if (ok) {
       toast.success(data.message || "Disconnected");
