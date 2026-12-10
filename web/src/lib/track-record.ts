@@ -23,6 +23,7 @@ export type Outcome = {
   directionalMinutes?: number | null;
   bestMovePct?: number | null;
   bestMoveMinutes?: number | null;
+  oppositeReached?: boolean | null;
 };
 
 const DIRS = ['BULLISH', 'NEUTRAL', 'BEARISH'] as const;
@@ -50,7 +51,7 @@ export async function loadOutcomes(db: Db, days: number): Promise<Outcome[]> {
   const fromNews = (await db
     .collection('news')
     .find({ prediction_verified: true, published_at: { $gte: since } })
-    .project({ directional_outcome: 1, directional_threshold_pct: 1, directional_minutes: 1, directional_best_move_pct: 1, directional_best_move_minutes: 1, title: 1, source: 1, impact: 1, sentiment: 1, score: 1, direction_probabilities: 1, predicted_direction: 1, actual_direction_3h: 1, actual_return_3h_pct: 1, prediction_correct_3h: 1, published_at: 1, verified_at: 1 })
+    .project({ directional_outcome: 1, directional_threshold_pct: 1, directional_minutes: 1, directional_best_move_pct: 1, directional_best_move_minutes: 1, directional_opposite_reached: 1, title: 1, source: 1, impact: 1, sentiment: 1, score: 1, direction_probabilities: 1, predicted_direction: 1, actual_direction_3h: 1, actual_return_3h_pct: 1, prediction_correct_3h: 1, published_at: 1, verified_at: 1 })
     .limit(5000)
     .toArray()) as any[];
   const extra: Outcome[] = fromNews
@@ -73,6 +74,7 @@ export async function loadOutcomes(db: Db, days: number): Promise<Outcome[]> {
       directionalMinutes: n.directional_minutes ?? null,
       bestMovePct: n.directional_best_move_pct ?? null,
       bestMoveMinutes: n.directional_best_move_minutes ?? null,
+      oppositeReached: n.directional_opposite_reached ?? null,
     }));
   return [
     ...stored.map((o) => ({ ...o, articleId: String(o.articleId), return3hPct: Number(o.return3hPct) })),
@@ -93,6 +95,9 @@ export function summarizeDirectional(outcomes: Outcome[]) {
   const neutralHits = neutral.filter((o) => o.directionalOutcome === 'HIT').length;
   const all = rated.length;
   const allHits = rated.filter((o) => o.directionalOutcome === 'HIT').length;
+  // baseline for this rule: how often the OPPOSITE call would also have been marked correct
+  const withBaseline = calls.filter((o) => typeof o.oppositeReached === 'boolean');
+  const oppositeReached = withBaseline.filter((o) => o.oppositeReached).length;
   const thresholds = [...new Set(rated.map((o) => o.directionalThresholdPct).filter((v): v is number => typeof v === 'number'))];
   return {
     rated: all,
@@ -109,6 +114,8 @@ export function summarizeDirectional(outcomes: Outcome[]) {
     neutralCalls: neutral.length,
     neutralHitRate: pct(neutralHits, neutral.length),
     overallHitRate: pct(allHits, all),
+    oppositeCallHitRate: pct(oppositeReached, withBaseline.length),
+    bothDirectionsReached: withBaseline.filter((o) => o.oppositeReached && o.directionalOutcome === 'HIT').length,
   };
 }
 

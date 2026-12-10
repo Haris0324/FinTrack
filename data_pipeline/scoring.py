@@ -21,11 +21,18 @@ def threshold_pct() -> float:
         return DEFAULT_THRESHOLD_PCT
 
 
+RULE_VERSION = "window-v2"  # keep in step with DIRECTIONAL_RULE_VERSION in prediction-scoring.ts
+
+
 def directional_outcome(predicted, p0: float, bars, start_min: int, threshold: float, neutral_band: float,
                         window_complete: bool):
-    """Returns (outcome or None, minutes or None)."""
+    """Returns (outcome or None, minutes or None).
+    BULLISH / BEARISH: HIT the first time BTC moves `threshold` % the predicted way anywhere in the 3 h, even after
+    moving against it first. After 3 h, a call that never got there is MISS if BTC moved `threshold` % the other way,
+    else FLAT. NEUTRAL: MISS as soon as BTC leaves the band, HIT if it stays inside for 3 h."""
     d = str(predicted or "").upper()
     window = sorted((b for b in bars if start_min <= b[0] < start_min + WINDOW_MINUTES), key=lambda b: b[0])
+    against = 0.0
     for b in window:
         up = (b[2] - p0) / p0 * 100
         down = (b[3] - p0) / p0 * 100
@@ -36,23 +43,26 @@ def directional_outcome(predicted, p0: float, bars, start_min: int, threshold: f
             continue
         if d not in ("BULLISH", "BEARISH"):
             continue
-        with_move = up >= threshold if d == "BULLISH" else down <= -threshold
-        against = down <= -threshold if d == "BULLISH" else up >= threshold
-        if with_move and against:
-            close_move = (b[4] - p0) / p0 * 100
-            ok = close_move >= 0 if d == "BULLISH" else close_move <= 0
-            return ("HIT" if ok else "MISS"), minutes
-        if with_move:
+        if (up >= threshold) if d == "BULLISH" else (down <= -threshold):
             return "HIT", minutes
-        if against:
-            return "MISS", minutes
+        against = max(against, -down if d == "BULLISH" else up)
     if not window_complete:
         return None, None
     if d == "NEUTRAL":
         return "HIT", WINDOW_MINUTES
     if d in ("BULLISH", "BEARISH"):
-        return "FLAT", WINDOW_MINUTES
+        return ("MISS" if against >= threshold else "FLAT"), WINDOW_MINUTES
     return None, None
+
+
+def opposite_reached(predicted, p0: float, bars, start_min: int, threshold: float) -> bool:
+    """Would the opposite call also have counted (BTC moved `threshold` % the other way in the window)?"""
+    d = str(predicted or "").upper()
+    for b in bars:
+        if start_min <= b[0] < start_min + WINDOW_MINUTES:
+            if (d == "BULLISH" and (p0 - b[3]) / p0 * 100 >= threshold) or (d == "BEARISH" and (b[2] - p0) / p0 * 100 >= threshold):
+                return True
+    return False
 
 
 def best_move(predicted, p0: float, bars, start_min: int):

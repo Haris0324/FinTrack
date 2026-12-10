@@ -258,7 +258,7 @@ export default function Dashboard() {
     const fmt = (n: number) => `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
     // Directional rule (shown in the UI): Correct as soon as BTC moves the threshold in the predicted direction
-    // within 3 h, Missed if it moves that much the other way first, Flat if neither. Computed only from real prices.
+    // at any point within 3 h, Missed if it never gets there and moved the other way, Flat if neither. Computed only from real prices.
     const strictNote = item.prediction_verified && item.actual_direction_3h && typeof item.actual_return_3h_pct === 'number'
       ? ` Strict 3-hour check: BTC ${Number(item.actual_return_3h_pct) >= 0 ? '+' : ''}${Number(item.actual_return_3h_pct).toFixed(2)}% at the 3-hour mark (${item.actual_direction_3h}, ±${typeof item.verification_band_pct === 'number' ? item.verification_band_pct : 0.5}% neutral band) - ${item.prediction_correct_3h ? 'matches' : 'does not match'} the prediction.`
       : '';
@@ -272,11 +272,11 @@ export default function Dashboard() {
       const outcome = String(item.directional_outcome);
       const ruleLine = direction === 'NEUTRAL'
         ? `Neutral call: correct only if BTC stays inside ±${typeof item.verification_band_pct === 'number' ? item.verification_band_pct : 1}% for 3 hours.`
-        : `Directional rule: correct once BTC moves ${thr}% ${direction === 'BULLISH' ? 'up' : 'down'} within 3 hours, missed if it moves ${thr}% the other way first.`;
+        : `Directional rule: correct the first time BTC moves ${thr}% ${direction === 'BULLISH' ? 'up' : 'down'} at any point within 3 hours, even after moving the other way first; missed only if it never gets there in 3 hours.${item.directional_opposite_reached ? ` (BTC also moved ${thr}% the other way in this window.)` : ''}`;
       const what = outcome === 'HIT'
         ? `Correct${mins !== null && mins < 180 ? ` after ${mins} min` : ''}.`
         : outcome === 'MISS'
-        ? `Missed${mins !== null ? ` (decided after ${mins} min)` : ''}.`
+        ? `Missed: BTC did not move ${thr}% ${direction === 'BULLISH' ? 'up' : 'down'} at any point in the 3 hours.`
         : `Flat: BTC did not move ${thr}% either way within 3 hours, so this is not counted as a hit.`;
       return {
         status: outcome === 'HIT' ? 'Verified' : outcome === 'MISS' ? 'Unverified' : 'Flat',

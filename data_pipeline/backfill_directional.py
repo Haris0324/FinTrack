@@ -26,7 +26,8 @@ def main():
     done = skipped = 0
     for o in col.find({"publishedAt": {"$ne": None}, "$or": [{"directionalOutcome": {"$exists": False}},
                                                      {"directionalThresholdPct": {"$ne": thr}},
-                                                     {"bestMovePct": {"$exists": False}}]}):
+                                                     {"bestMovePct": {"$exists": False}},
+                                                     {"directionalRule": {"$ne": scoring.RULE_VERSION}}]}):
         pub = o["publishedAt"]
         if pub.tzinfo is None:
             pub = pub.replace(tzinfo=timezone.utc)
@@ -45,6 +46,8 @@ def main():
         col.update_one({"_id": o["_id"]}, {"$set": {"directionalOutcome": out, "directionalThresholdPct": thr,
                                                      "directionalMinutes": mins,
                                                      "bestMovePct": best[0], "bestMoveMinutes": best[1],
+                                                     "directionalRule": scoring.RULE_VERSION,
+                                                     "oppositeReached": scoring.opposite_reached(o.get("predicted"), b0[1], bars, start, thr),
                                                      "directionalPriceSource": btc_prices.last_source["name"]}})
         done += 1
     print(f"directional backfill: {done} rows rated, {skipped} skipped (no price data)")

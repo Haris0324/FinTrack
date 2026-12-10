@@ -15,10 +15,19 @@ test('bullish call hits as soon as price rises past the threshold', () => {
   assert.equal(r.minutes, 20);
 });
 
-test('bullish call misses when price falls past the threshold first', () => {
+test('a move against the call first does not fail it: correct once it reaches the predicted direction', () => {
   const r = directionalOutcome('BULLISH', P0, bars([[5, -0.31, 0.1, -0.2], [30, 0, 2, 1.8]]), START, opts);
+  assert.equal(r.outcome, 'HIT');
+  assert.equal(r.minutes, 30);
+  assert.equal(r.oppositeReached, true);
+});
+
+test('missed only after 3 hours, when it never reached the predicted direction and moved the other way', () => {
+  const open = directionalOutcome('BULLISH', P0, bars([[5, -0.5, 0.1, -0.4]]), START, { ...opts, windowComplete: false });
+  assert.equal(open.outcome, null);
+  const r = directionalOutcome('BULLISH', P0, bars([[5, -0.5, 0.1, -0.4], [179, -1, 0.2, -0.9]]), START, opts);
   assert.equal(r.outcome, 'MISS');
-  assert.equal(r.minutes, 5);
+  assert.equal(r.minutes, 180);
 });
 
 test('bearish call is mirrored', () => {
@@ -36,9 +45,8 @@ test('undecided while the window is still open returns null (pending)', () => {
   assert.equal(r.outcome, null);
 });
 
-test('both levels touched in one minute: the close decides', () => {
-  assert.equal(directionalOutcome('BULLISH', P0, bars([[7, -0.5, 0.5, 0.2]]), START, opts).outcome, 'HIT');
-  assert.equal(directionalOutcome('BULLISH', P0, bars([[7, -0.5, 0.5, -0.2]]), START, opts).outcome, 'MISS');
+test('both levels touched in one minute: reaching the predicted direction counts', () => {
+  assert.equal(directionalOutcome('BULLISH', P0, bars([[7, -0.5, 0.5, -0.2]]), START, opts).outcome, 'HIT');
 });
 
 test('bars outside the 3-hour window are ignored', () => {

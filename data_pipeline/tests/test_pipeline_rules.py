@@ -23,8 +23,13 @@ class DirectionalRule(unittest.TestCase):
     def test_bullish_hit_first(self):
         self.assertEqual(self.run_rule("BULLISH", [bar(0, -0.1, 0.1, 0), bar(20, -0.2, 0.35, 0.3), bar(40, -2, 0, -1)]), ("HIT", 20))
 
-    def test_bullish_miss_first(self):
-        self.assertEqual(self.run_rule("BULLISH", [bar(5, -0.31, 0.1, -0.2), bar(30, 0, 2, 1.8)]), ("MISS", 5))
+    def test_move_against_first_does_not_fail(self):
+        self.assertEqual(self.run_rule("BULLISH", [bar(5, -0.31, 0.1, -0.2), bar(30, 0, 2, 1.8)]), ("HIT", 30))
+
+    def test_miss_only_after_window(self):
+        self.assertEqual(self.run_rule("BULLISH", [bar(5, -0.5, 0.1, -0.4)], complete=False), (None, None))
+        self.assertEqual(self.run_rule("BULLISH", [bar(5, -0.5, 0.1, -0.4)]), ("MISS", 180))
+        self.assertTrue(scoring.opposite_reached("BULLISH", P0, [bar(5, -0.5, 0.1, -0.4)], START, 0.3))
 
     def test_tiny_move_counts_with_default_threshold(self):
         r = scoring.directional_outcome("BULLISH", P0, [bar(2, 0, 0.012, 0.01)], START, scoring.DEFAULT_THRESHOLD_PCT, 1.0, False)
