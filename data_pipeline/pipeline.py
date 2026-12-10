@@ -346,12 +346,67 @@ def prune_expired_news(collection):
     except Exception as e:
         print(f"Auto-prune notice: {e}")
 
+FALLBACK_ENGINES = ("finbert_driven_heuristic_engine", "sentiment_rule_fallback", "xgboost_news_v2")
+
+
+def repair_fallback_predictions(collection, hours: int = 24) -> int:
+    """Articles stored by a host that could not load XGBoost v3 got a fallback engine's prediction.
+    Re-run v3 on them. v3 only uses the headline, FinBERT scores and market data from BEFORE the article's
+    publication time, so the result is the same as an on-time prediction. The old engine is kept in
+    prediction_engine_previous, verification is reset and redone from real prices."""
+    try:
+        from predict_v3 import predict_articles_v3
+    except Exception:
+        return 0
+    since = datetime.now(timezone.utc) - timedelta(hours=hours)
+    docs = list(collection.find({"prediction_engine": {"$in": list(FALLBACK_ENGINES)}, "scraped_at": {"$gte": since},
+                                 "restored_from": {"$exists": False}}))
+    if not docs:
+        return 0
+    results = predict_articles_v3([{**d, "relevance": d.get("relevance") or d.get("relevance_category", "")} for d in docs])
+    fixed = 0
+    for d, r in zip(docs, results):
+        if not r:
+            continue
+        collection.update_one({"_id": d["_id"]}, {
+            "$set": {
+                "predicted_direction": r["predicted_direction"],
+                "estimated_price_change_pct": r["estimated_price_change_pct"],
+                "historical_pattern_similarity": r["historical_pattern_similarity"],
+                "direction_probabilities": r["direction_probabilities"],
+                "impact": r["impact_level"],
+                "prediction_engine": r["source"],
+                "prediction_engine_previous": d.get("prediction_engine"),
+                "prediction_repaired_at": datetime.now(timezone.utc),
+            },
+            "$unset": {k: "" for k in (
+                "btc_3h_labelled", "prediction_verified", "verification_status", "prediction_correct_3h", "actual_direction_3h",
+                "directional_outcome", "directional_minutes", "directional_final", "directional_rule", "directional_threshold_pct",
+                "directional_best_move_pct", "directional_best_move_minutes", "directional_opposite_reached")},
+        })
+        collection.database["prediction_outcomes"].delete_one({"articleId": str(d["_id"])})
+        fixed += 1
+    if fixed:
+        print(f"[REPAIR] Re-predicted {fixed} article(s) stored with a fallback engine using XGBoost v3.")
+    return fixed
+
+
 def process_and_store():
     collection = connect_to_db()
     if collection is None:
         return
 
     runtime = collection.database["pipelinestats"]
+    try:
+        import sys
+        xgb_dir = os.path.abspath(os.path.join(BASE_DIR, "..", "xgboost_engine"))
+        if xgb_dir not in sys.path:
+            sys.path.append(xgb_dir)
+        from predict_v3 import _load as v3_load
+        if v3_load():
+            repair_fallback_predictions(collection)
+    except Exception as repair_err:
+        print(f"Fallback repair notice: {type(repair_err).__name__}")
     verify_pending_predictions(collection)
     started_clock = time.monotonic()
     runtime.update_one(
@@ -477,11 +532,16 @@ def _process_and_store(collection):
         predict_market_impact = None
     # XGBoost v3 (trained on the revised event dataset); used first when xgboost_model_v3/ is deployed
     try:
-        from predict_v3 import v3_available, predict_articles_v3
-        use_v3 = v3_available()
+        from predict_v3 import v3_available, predict_articles_v3, _load as v3_load
+        use_v3 = v3_available() and v3_load()
     except Exception as v3_err:
         print(f"XGBoost v3 unavailable: {v3_err}")
         use_v3 = False
+    if not use_v3 and os.getenv("FINTRACK_REQUIRE_V3", "true").lower() != "false":
+        # Never publish heuristic predictions as if they came from the model: wait for a host that can load v3
+        # (Python 3.12 with pandas / scikit-learn 1.6.1 / xgboost, see requirements.txt).
+        print("XGBoost v3 model could not be loaded on this host; skipping inserts this cycle (set FINTRACK_REQUIRE_V3=false to allow fallback engines).")
+        return {"inserted": 0, "notificationErrorType": "V3ModelUnavailable"}
 
     high_impact_articles = []
     inserted_articles_for_alerts = []
