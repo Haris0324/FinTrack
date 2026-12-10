@@ -12,6 +12,12 @@ const PaperTradeSchema = new mongoose.Schema(
     priceSource: { type: String, default: '' },
     followedSignal: { type: Boolean, default: false },
     orderType: { type: String, enum: ['MARKET', 'LIMIT', 'STOP'], default: 'MARKET' },
+    market: { type: String, enum: ['SPOT', 'FUTURES'], default: 'SPOT' },
+    positionId: { type: String, default: null },
+    positionSide: { type: String, enum: ['LONG', 'SHORT', null], default: null },
+    leverage: { type: Number, default: null },
+    action: { type: String, default: null }, // futures: OPEN | CLOSE
+    closeReason: { type: String, default: null }, // MANUAL | TAKE_PROFIT | STOP_LOSS | LIQUIDATION
     orderId: { type: String, default: null },
     signal: { type: mongoose.Schema.Types.Mixed, default: null },
   },
