@@ -26,7 +26,7 @@ async function seed() {
     return;
   }
 
-  const adminEmail = (process.env.ADMIN_EMAIL || 'admin@fintrack.com').trim().toLowerCase();
+  const adminEmail = (process.env.ADMIN_EMAIL || 'admin.fintrack.system@gmail.com').trim().toLowerCase();
   const adminPassword = process.env.ADMIN_PASSWORD || 'Admin123@';
   const strongPassword = typeof adminPassword === 'string'
     && adminPassword.length >= 8
