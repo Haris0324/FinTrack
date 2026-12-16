@@ -28,6 +28,8 @@ export const sendVerificationEmail = async (email: string, token: string) => {
     from: `"FinTrack" <${emailUser}>`,
     to: email,
     subject: "Verify your FinTrack account",
+    // plain-text copy: HTML-only mail is more likely to be filtered into Spam
+    text: `Welcome to FinTrack!\n\nOpen this link to verify your email address and activate your account:\n${verifyUrl}\n\nThe link expires in 24 hours. If you did not sign up, you can ignore this email.`,
     html: `
       <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #eee; border-radius: 10px;">
         <h2 style="color: #F97316;">Welcome to FinTrack!</h2>
@@ -47,6 +49,7 @@ export const sendPasswordResetEmail = async (email: string, token: string) => {
     from: `"FinTrack" <${emailUser}>`,
     to: email,
     subject: "Reset your FinTrack password",
+    text: `We received a request to reset your FinTrack password.\n\nOpen this link to choose a new password:\n${resetUrl}\n\nIf you did not request this, you can ignore this email.`,
     html: `
       <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #eee; border-radius: 10px;">
         <h2 style="color: #F97316;">Reset Password</h2>

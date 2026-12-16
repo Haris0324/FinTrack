@@ -126,7 +126,7 @@ export async function POST(req: Request) {
     }
 
     return NextResponse.json(
-      { message: "Account created! Please check your email to verify your account." },
+      { message: "Account created! Check your inbox (and the Spam / Promotions folder) for the verification email." },
       { status: 201 }
     );
   } catch (error) {
